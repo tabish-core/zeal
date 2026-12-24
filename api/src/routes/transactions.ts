@@ -1,0 +1,251 @@
+import { Hono } from 'hono';
+import { z } from 'zod';
+
+import { toUkYearMonth } from '../lib/date';
+import { fail, ok } from '../lib/response';
+import { getSupabaseAdmin } from '../lib/supabase';
+import { requireAuth, type AuthEnv } from '../middleware/auth';
+
+const bucketSchema = z.enum(['needs', 'wants', 'savings', 'debt']);
+
+const createTransactionSchema = z.object({
+  description: z.string().trim().min(1).max(200),
+  amountPence: z.number().int().refine((value) => value !== 0, { message: 'Amount cannot be zero.' }),
+  transactionDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  bucket: bucketSchema.nullable().optional(),
+  subPotId: z.string().uuid().nullable().optional(),
+});
+
+async function assertSubPotAccess(
+  supabase: ReturnType<typeof getSupabaseAdmin>,
+  userId: string,
+  subPotId: string,
+): Promise<boolean> {
+  const { data: pot } = await supabase
+    .from('budget_sub_pots')
+    .select('bucket_id')
+    .eq('id', subPotId)
+    .maybeSingle();
+
+  if (!pot) return false;
+
+  const { data: bucket } = await supabase
+    .from('budget_buckets')
+    .select('budget_id')
+    .eq('id', pot.bucket_id)
+    .maybeSingle();
+
+  if (!bucket) return false;
+
+  const { data: budget } = await supabase
+    .from('budgets')
+    .select('owner_user_id, household_id')
+    .eq('id', bucket.budget_id)
+    .maybeSingle();
+
+  if (!budget) return false;
+  if (budget.owner_user_id === userId) return true;
+  if (!budget.household_id) return false;
+
+  const { data: membership } = await supabase
+    .from('household_members')
+    .select('user_id')
+    .eq('household_id', budget.household_id)
+    .eq('user_id', userId)
+    .maybeSingle();
+
+  return Boolean(membership);
+}
+
+const updateTransactionSchema = createTransactionSchema.partial();
+
+export const transactionsRouter = new Hono<AuthEnv>();
+
+transactionsRouter.use('*', requireAuth);
+
+transactionsRouter.get('/', async (c) => {
+  const userId = c.get('authUser').id;
+  const month = c.req.query('month');
+  const search = c.req.query('search')?.trim();
+  const bucket = c.req.query('bucket');
+  const limit = Math.min(100, Math.max(1, Number(c.req.query('limit') ?? 20) || 20));
+  const offset = Math.max(0, Number(c.req.query('offset') ?? 0) || 0);
+
+  const supabase = getSupabaseAdmin();
+  let query = supabase
+    .from('transactions')
+    .select(
+      'id, description, amount_pence, transaction_date, month, bucket, sub_pot_id, created_at, updated_at',
+      { count: 'exact' },
+    )
+    .eq('owner_user_id', userId)
+    .order('transaction_date', { ascending: false })
+    .order('created_at', { ascending: false })
+    .range(offset, offset + limit - 1);
+
+  if (month && /^\d{4}-(0[1-9]|1[0-2])$/.test(month)) {
+    query = query.eq('month', month);
+  }
+  if (search) {
+    query = query.ilike('description', `%${search}%`);
+  }
+  if (bucket === 'none') {
+    query = query.is('bucket', null);
+  } else if (bucket && bucketSchema.safeParse(bucket).success) {
+    query = query.eq('bucket', bucket);
+  }
+
+  const { data, error, count } = await query;
+  if (error) {
+    return fail(c, 500, 'DB_ERROR', 'Could not load transactions.');
+  }
+
+  const items = (data ?? []).map((row) => ({
+    id: row.id,
+    description: row.description,
+    amountPence: Number(row.amount_pence),
+    transactionDate: row.transaction_date,
+    month: row.month,
+    bucket: row.bucket,
+    subPotId: row.sub_pot_id,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  }));
+
+  return ok(c, {
+    items,
+    total: count ?? items.length,
+    limit,
+    offset,
+  });
+});
+
+transactionsRouter.post('/', async (c) => {
+  const body = await c.req.json().catch(() => null);
+  const parsed = createTransactionSchema.safeParse(body);
+  if (!parsed.success) {
+    return fail(c, 400, 'INVALID_TRANSACTION', 'Invalid transaction payload.');
+  }
+
+  const userId = c.get('authUser').id;
+  const month = toUkYearMonth(parsed.data.transactionDate);
+  const supabase = getSupabaseAdmin();
+
+  if (parsed.data.subPotId) {
+    const allowed = await assertSubPotAccess(supabase, userId, parsed.data.subPotId);
+    if (!allowed) {
+      return fail(c, 403, 'FORBIDDEN', 'Sub-pot is not available for this transaction.');
+    }
+  }
+
+  const { data, error } = await supabase
+    .from('transactions')
+    .insert({
+      owner_user_id: userId,
+      description: parsed.data.description,
+      amount_pence: parsed.data.amountPence,
+      transaction_date: parsed.data.transactionDate,
+      month,
+      bucket: parsed.data.bucket ?? null,
+      sub_pot_id: parsed.data.subPotId ?? null,
+    })
+    .select(
+      'id, description, amount_pence, transaction_date, month, bucket, sub_pot_id, created_at, updated_at',
+    )
+    .single();
+
+  if (error || !data) {
+    return fail(c, 500, 'DB_ERROR', 'Could not create transaction.');
+  }
+
+  return ok(
+    c,
+    {
+      id: data.id,
+      description: data.description,
+      amountPence: Number(data.amount_pence),
+      transactionDate: data.transaction_date,
+      month: data.month,
+      bucket: data.bucket,
+      subPotId: data.sub_pot_id,
+      createdAt: data.created_at,
+      updatedAt: data.updated_at,
+    },
+    201,
+  );
+});
+
+transactionsRouter.patch('/:id', async (c) => {
+  const id = c.req.param('id');
+  if (!z.string().uuid().safeParse(id).success) {
+    return fail(c, 400, 'INVALID_ID', 'Invalid transaction ID.');
+  }
+  const body = await c.req.json().catch(() => null);
+  const parsed = updateTransactionSchema.safeParse(body);
+  if (!parsed.success) {
+    return fail(c, 400, 'INVALID_TRANSACTION', 'Invalid transaction update.');
+  }
+
+  const patch: Record<string, unknown> = {
+    updated_at: new Date().toISOString(),
+  };
+  if (parsed.data.description !== undefined) patch.description = parsed.data.description;
+  if (parsed.data.amountPence !== undefined) patch.amount_pence = parsed.data.amountPence;
+  if (parsed.data.transactionDate !== undefined) {
+    patch.transaction_date = parsed.data.transactionDate;
+    patch.month = toUkYearMonth(parsed.data.transactionDate);
+  }
+  if (parsed.data.bucket !== undefined) patch.bucket = parsed.data.bucket;
+  if (parsed.data.subPotId !== undefined) patch.sub_pot_id = parsed.data.subPotId;
+
+  const userId = c.get('authUser').id;
+  const supabase = getSupabaseAdmin();
+
+  const { data, error } = await supabase
+    .from('transactions')
+    .update(patch)
+    .eq('id', id)
+    .eq('owner_user_id', userId)
+    .select(
+      'id, description, amount_pence, transaction_date, month, bucket, sub_pot_id, created_at, updated_at',
+    )
+    .single();
+
+  if (error || !data) {
+    return fail(c, 404, 'NOT_FOUND', 'Transaction not found.');
+  }
+
+  return ok(c, {
+    id: data.id,
+    description: data.description,
+    amountPence: Number(data.amount_pence),
+    transactionDate: data.transaction_date,
+    month: data.month,
+    bucket: data.bucket,
+    subPotId: data.sub_pot_id,
+    createdAt: data.created_at,
+    updatedAt: data.updated_at,
+  });
+});
+
+transactionsRouter.delete('/:id', async (c) => {
+  const id = c.req.param('id');
+  if (!z.string().uuid().safeParse(id).success) {
+    return fail(c, 400, 'INVALID_ID', 'Invalid transaction ID.');
+  }
+
+  const userId = c.get('authUser').id;
+  const supabase = getSupabaseAdmin();
+  const { error } = await supabase
+    .from('transactions')
+    .delete()
+    .eq('id', id)
+    .eq('owner_user_id', userId);
+
+  if (error) {
+    return fail(c, 500, 'DB_ERROR', 'Could not delete transaction.');
+  }
+
+  return ok(c, { deletedId: id });
+});
+

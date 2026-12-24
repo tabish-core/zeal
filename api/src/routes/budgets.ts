@@ -1,0 +1,631 @@
+import { Hono } from 'hono';
+import { z } from 'zod';
+
+import {
+  BUCKET_ORDER,
+  calculateBucketAmounts,
+  DEFAULT_PERCENTAGES,
+  type BucketKey,
+} from '../lib/budgetCalc';
+import { fail, ok } from '../lib/response';
+import { getSupabaseAdmin } from '../lib/supabase';
+import { requireAuth, type AuthEnv } from '../middleware/auth';
+
+const bucketSchema = z.enum(['needs', 'wants', 'savings', 'debt']);
+
+const monthParamSchema = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/);
+
+const splitSchema = z
+  .object({
+    percentages: z.object({
+      needs: z.number().int().min(0).max(100),
+      wants: z.number().int().min(0).max(100),
+      savings: z.number().int().min(0).max(100),
+      debt: z.number().int().min(0).max(100),
+    }),
+  })
+  .refine(
+    (data) => {
+      const p = data.percentages;
+      return p.needs + p.wants + p.savings + p.debt === 100;
+    },
+    { message: 'Budget percentages must total 100%.' },
+  );
+
+const incomeSchema = z.object({
+  label: z.string().trim().min(1).max(120),
+  type: z.enum(['salary', 'one_off']),
+  amountPence: z.number().int().positive(),
+});
+
+const incomeUpdateSchema = incomeSchema
+  .partial()
+  .refine((value) => Object.keys(value).length > 0, {
+    message: 'Provide at least one income field to update.',
+  });
+
+const subPotSchema = z.object({
+  bucket: bucketSchema,
+  name: z.string().trim().min(1).max(120),
+  plannedAmountPence: z.number().int().nonnegative(),
+});
+
+const subPotUpdateSchema = subPotSchema
+  .partial()
+  .refine((value) => Object.keys(value).length > 0, {
+    message: 'Provide at least one sub-pot field to update.',
+  });
+
+export const budgetsRouter = new Hono<AuthEnv>();
+
+budgetsRouter.use('*', requireAuth);
+
+async function getOrCreatePrivateBudgetId(userId: string, month: string): Promise<string> {
+  const supabase = getSupabaseAdmin();
+  const { data: existing } = await supabase
+    .from('budgets')
+    .select('id')
+    .eq('owner_user_id', userId)
+    .eq('month', month)
+    .maybeSingle();
+
+  if (existing?.id) return existing.id;
+
+  const { data: created, error } = await supabase
+    .from('budgets')
+    .insert({ owner_user_id: userId, month, currency: 'GBP' })
+    .select('id')
+    .single();
+
+  if (error || !created?.id) {
+    throw new Error('Failed to create monthly budget.');
+  }
+
+  const defaultRows = BUCKET_ORDER.map((bucket) => ({
+    budget_id: created.id,
+    bucket,
+    percentage: DEFAULT_PERCENTAGES[bucket],
+  }));
+  await supabase.from('budget_buckets').insert(defaultRows);
+
+  return created.id;
+}
+
+budgetsRouter.get('/:month', async (c) => {
+  const parsedMonth = monthParamSchema.safeParse(c.req.param('month'));
+  if (!parsedMonth.success) {
+    return fail(c, 400, 'INVALID_MONTH', 'Month must be in YYYY-MM format.');
+  }
+
+  const month = parsedMonth.data;
+  const userId = c.get('authUser').id;
+  const supabase = getSupabaseAdmin();
+
+  const { data: budget } = await supabase
+    .from('budgets')
+    .select('id, month')
+    .eq('owner_user_id', userId)
+    .eq('month', month)
+    .maybeSingle();
+
+  const { data: txRows } = await supabase
+    .from('transactions')
+    .select('amount_pence, bucket')
+    .eq('owner_user_id', userId)
+    .eq('month', month);
+
+  const actualByBucket: Record<BucketKey, number> = {
+    needs: 0,
+    wants: 0,
+    savings: 0,
+    debt: 0,
+  };
+  let unbucketedSpentPence = 0;
+  let totalSpentPence = 0;
+
+  for (const row of txRows ?? []) {
+    const amount = Number(row.amount_pence);
+    totalSpentPence += amount;
+    if (row.bucket && (BUCKET_ORDER as readonly string[]).includes(row.bucket)) {
+      actualByBucket[row.bucket as BucketKey] += amount;
+    } else {
+      unbucketedSpentPence += amount;
+    }
+  }
+
+  if (!budget) {
+    return ok(c, {
+      budgetId: null,
+      month,
+      hasBudget: false,
+      totalIncomePence: 0,
+      totalSpentPence,
+      unbucketedSpentPence,
+      remainingPence: -totalSpentPence,
+      percentages: DEFAULT_PERCENTAGES,
+      incomeEntries: [],
+      buckets: BUCKET_ORDER.map((bucket) => ({
+        bucket,
+        percentage: DEFAULT_PERCENTAGES[bucket],
+        plannedPence: 0,
+        spentPence: actualByBucket[bucket],
+        remainingPence: -actualByBucket[bucket],
+        subPots: [],
+      })),
+    });
+  }
+
+  const [{ data: incomeRows }, { data: bucketRows }] = await Promise.all([
+    supabase
+      .from('budget_income_entries')
+      .select('id, label, type, amount_pence')
+      .eq('budget_id', budget.id)
+      .order('created_at', { ascending: true }),
+    supabase
+      .from('budget_buckets')
+      .select('id, bucket, percentage')
+      .eq('budget_id', budget.id),
+  ]);
+
+  const percentages: Record<BucketKey, number> = { ...DEFAULT_PERCENTAGES };
+  const bucketIds = new Map<BucketKey, string>();
+  for (const row of bucketRows ?? []) {
+    const key = row.bucket as BucketKey;
+    percentages[key] = row.percentage;
+    bucketIds.set(key, row.id);
+  }
+
+  const potRows = bucketIds.size > 0
+    ? await supabase
+        .from('budget_sub_pots')
+        .select('id, bucket_id, name, planned_amount_pence')
+        .in('bucket_id', Array.from(bucketIds.values()))
+        .order('created_at', { ascending: true })
+    : { data: [] as Array<{ id: string; bucket_id: string; name: string; planned_amount_pence: number }> };
+
+  const potIds = (potRows.data ?? []).map((row) => row.id);
+  const countRows = potIds.length > 0
+    ? await supabase
+        .from('transactions')
+        .select('sub_pot_id')
+        .in('sub_pot_id', potIds)
+    : { data: [] as Array<{ sub_pot_id: string | null }> };
+
+  const potCounts = new Map<string, number>();
+  for (const row of countRows.data ?? []) {
+    if (row.sub_pot_id) {
+      potCounts.set(row.sub_pot_id, (potCounts.get(row.sub_pot_id) ?? 0) + 1);
+    }
+  }
+
+  const subPotsByBucket = new Map<BucketKey, Array<{
+    id: string;
+    name: string;
+    plannedAmountPence: number;
+    transactionCount: number;
+    bucketId: string;
+  }>>();
+  for (const row of potRows.data ?? []) {
+    const bucketEntry = Array.from(bucketIds.entries()).find(([, id]) => id === row.bucket_id);
+    if (!bucketEntry) continue;
+    const bucket = bucketEntry[0];
+    const list = subPotsByBucket.get(bucket) ?? [];
+    list.push({
+      id: row.id,
+      name: row.name,
+      plannedAmountPence: Number(row.planned_amount_pence),
+      transactionCount: potCounts.get(row.id) ?? 0,
+      bucketId: row.bucket_id,
+    });
+    subPotsByBucket.set(bucket, list);
+  }
+
+  const incomeEntries = (incomeRows ?? []).map((row) => ({
+    id: row.id,
+    label: row.label,
+    type: row.type as 'salary' | 'one_off',
+    amount: Number(row.amount_pence),
+  }));
+  const totalIncomePence = incomeEntries.reduce((sum, entry) => sum + entry.amount, 0);
+  const planned = calculateBucketAmounts(totalIncomePence, percentages);
+
+  return ok(c, {
+    budgetId: budget.id,
+    month,
+    hasBudget: true,
+    totalIncomePence,
+    totalSpentPence,
+    unbucketedSpentPence,
+    remainingPence: totalIncomePence - totalSpentPence,
+    percentages,
+    incomeEntries,
+    buckets: BUCKET_ORDER.map((bucket) => ({
+      bucket,
+      bucketId: bucketIds.get(bucket) ?? null,
+      percentage: percentages[bucket],
+      plannedPence: planned[bucket],
+      spentPence: actualByBucket[bucket],
+      remainingPence: planned[bucket] - actualByBucket[bucket],
+      subPots: subPotsByBucket.get(bucket) ?? [],
+    })),
+  });
+});
+
+budgetsRouter.put('/:month/split', async (c) => {
+  const parsedMonth = monthParamSchema.safeParse(c.req.param('month'));
+  if (!parsedMonth.success) {
+    return fail(c, 400, 'INVALID_MONTH', 'Month must be in YYYY-MM format.');
+  }
+  const body = await c.req.json().catch(() => null);
+  const parsedBody = splitSchema.safeParse(body);
+  if (!parsedBody.success) {
+    return fail(c, 400, 'INVALID_SPLIT', parsedBody.error.issues[0]?.message ?? 'Invalid split.');
+  }
+
+  const userId = c.get('authUser').id;
+  const budgetId = await getOrCreatePrivateBudgetId(userId, parsedMonth.data);
+  const supabase = getSupabaseAdmin();
+
+  const rows = BUCKET_ORDER.map((bucket) => ({
+    budget_id: budgetId,
+    bucket,
+    percentage: parsedBody.data.percentages[bucket],
+    updated_at: new Date().toISOString(),
+  }));
+
+  const { error } = await supabase
+    .from('budget_buckets')
+    .upsert(rows, { onConflict: 'budget_id,bucket' });
+
+  if (error) {
+    return fail(c, 500, 'DB_ERROR', 'Could not save bucket percentages.');
+  }
+
+  return ok(c, { budgetId, month: parsedMonth.data, percentages: parsedBody.data.percentages });
+});
+
+budgetsRouter.post('/:month/income', async (c) => {
+  const parsedMonth = monthParamSchema.safeParse(c.req.param('month'));
+  if (!parsedMonth.success) {
+    return fail(c, 400, 'INVALID_MONTH', 'Month must be in YYYY-MM format.');
+  }
+  const body = await c.req.json().catch(() => null);
+  const parsedBody = incomeSchema.safeParse(body);
+  if (!parsedBody.success) {
+    return fail(c, 400, 'INVALID_INCOME', 'Provide a label, type, and positive amount in pence.');
+  }
+
+  const userId = c.get('authUser').id;
+  const budgetId = await getOrCreatePrivateBudgetId(userId, parsedMonth.data);
+  const supabase = getSupabaseAdmin();
+
+  const { data, error } = await supabase
+    .from('budget_income_entries')
+    .insert({
+      budget_id: budgetId,
+      label: parsedBody.data.label,
+      type: parsedBody.data.type,
+      amount_pence: parsedBody.data.amountPence,
+    })
+    .select('id, label, type, amount_pence')
+    .single();
+
+  if (error || !data) {
+    return fail(c, 500, 'DB_ERROR', 'Could not save income entry.');
+  }
+
+  return ok(
+    c,
+    {
+      id: data.id,
+      label: data.label,
+      type: data.type,
+      amount: Number(data.amount_pence),
+    },
+    201,
+  );
+});
+
+budgetsRouter.delete('/:month/income/:id', async (c) => {
+  const parsedMonth = monthParamSchema.safeParse(c.req.param('month'));
+  const incomeId = c.req.param('id');
+  if (!parsedMonth.success || !z.string().uuid().safeParse(incomeId).success) {
+    return fail(c, 400, 'INVALID_INPUT', 'Invalid month or income ID.');
+  }
+
+  const userId = c.get('authUser').id;
+  const supabase = getSupabaseAdmin();
+
+  const { data: budget } = await supabase
+    .from('budgets')
+    .select('id')
+    .eq('owner_user_id', userId)
+    .eq('month', parsedMonth.data)
+    .maybeSingle();
+
+  if (!budget) {
+    return fail(c, 404, 'NOT_FOUND', 'Budget not found.');
+  }
+
+  const { error } = await supabase
+    .from('budget_income_entries')
+    .delete()
+    .eq('id', incomeId)
+    .eq('budget_id', budget.id);
+
+  if (error) {
+    return fail(c, 500, 'DB_ERROR', 'Could not remove income entry.');
+  }
+
+
+budgetsRouter.patch('/:month/income/:id', async (c) => {
+  const parsedMonth = monthParamSchema.safeParse(c.req.param('month'));
+  const incomeId = c.req.param('id');
+  if (!parsedMonth.success || !z.string().uuid().safeParse(incomeId).success) {
+    return fail(c, 400, 'INVALID_INPUT', 'Invalid month or income ID.');
+  }
+
+  const body = await c.req.json().catch(() => null);
+  const parsedBody = incomeUpdateSchema.safeParse(body);
+  if (!parsedBody.success) {
+    return fail(c, 400, 'INVALID_INCOME', 'Invalid income update.');
+  }
+
+  const userId = c.get('authUser').id;
+  const supabase = getSupabaseAdmin();
+
+  const { data: budget } = await supabase
+    .from('budgets')
+    .select('id')
+    .eq('owner_user_id', userId)
+    .eq('month', parsedMonth.data)
+    .maybeSingle();
+
+  if (!budget) {
+    return fail(c, 404, 'NOT_FOUND', 'Budget not found.');
+  }
+
+  const patch: Record<string, unknown> = { updated_at: new Date().toISOString() };
+  if (parsedBody.data.label !== undefined) patch.label = parsedBody.data.label;
+  if (parsedBody.data.type !== undefined) patch.type = parsedBody.data.type;
+  if (parsedBody.data.amountPence !== undefined) patch.amount_pence = parsedBody.data.amountPence;
+
+  const { data, error } = await supabase
+    .from('budget_income_entries')
+    .update(patch)
+    .eq('id', incomeId)
+    .eq('budget_id', budget.id)
+    .select('id, label, type, amount_pence')
+    .single();
+
+  if (error || !data) {
+    return fail(c, 404, 'NOT_FOUND', 'Income entry not found.');
+  }
+
+  return ok(c, {
+    id: data.id,
+    label: data.label,
+    type: data.type as 'salary' | 'one_off',
+    amount: Number(data.amount_pence),
+  });
+});
+
+budgetsRouter.post('/:month/subpots', async (c) => {
+  const parsedMonth = monthParamSchema.safeParse(c.req.param('month'));
+  if (!parsedMonth.success) {
+    return fail(c, 400, 'INVALID_MONTH', 'Month must be in YYYY-MM format.');
+  }
+
+  const body = await c.req.json().catch(() => null);
+  const parsedBody = subPotSchema.safeParse(body);
+  if (!parsedBody.success) {
+    return fail(c, 400, 'INVALID_SUB_POT', 'Provide a bucket, name, and planned amount in pence.');
+  }
+
+  const userId = c.get('authUser').id;
+  const budgetId = await getOrCreatePrivateBudgetId(userId, parsedMonth.data);
+  const supabase = getSupabaseAdmin();
+
+  const { data: bucketRow } = await supabase
+    .from('budget_buckets')
+    .select('id')
+    .eq('budget_id', budgetId)
+    .eq('bucket', parsedBody.data.bucket)
+    .maybeSingle();
+
+  if (!bucketRow) {
+    return fail(c, 500, 'DB_ERROR', 'Budget bucket could not be loaded.');
+  }
+
+  const { data, error } = await supabase
+    .from('budget_sub_pots')
+    .insert({
+      bucket_id: bucketRow.id,
+      name: parsedBody.data.name,
+      planned_amount_pence: parsedBody.data.plannedAmountPence,
+    })
+    .select('id, name, planned_amount_pence')
+    .single();
+
+  if (error || !data) {
+    return fail(c, 500, 'DB_ERROR', 'Could not create sub-pot.');
+  }
+
+  return ok(
+    c,
+    {
+      id: data.id,
+      name: data.name,
+      bucket: parsedBody.data.bucket,
+      plannedAmountPence: Number(data.planned_amount_pence),
+      transactionCount: 0,
+      bucketId: bucketRow.id,
+    },
+    201,
+  );
+});
+
+budgetsRouter.patch('/:month/subpots/:id', async (c) => {
+  const parsedMonth = monthParamSchema.safeParse(c.req.param('month'));
+  const subPotId = c.req.param('id');
+  if (!parsedMonth.success || !z.string().uuid().safeParse(subPotId).success) {
+    return fail(c, 400, 'INVALID_INPUT', 'Invalid month or sub-pot ID.');
+  }
+
+  const body = await c.req.json().catch(() => null);
+  const parsedBody = subPotUpdateSchema.safeParse(body);
+  if (!parsedBody.success) {
+    return fail(c, 400, 'INVALID_SUB_POT', 'Invalid sub-pot update.');
+  }
+
+  const userId = c.get('authUser').id;
+  const supabase = getSupabaseAdmin();
+
+  const { data: budget } = await supabase
+    .from('budgets')
+    .select('id')
+    .eq('owner_user_id', userId)
+    .eq('month', parsedMonth.data)
+    .maybeSingle();
+
+  if (!budget) {
+    return fail(c, 404, 'NOT_FOUND', 'Budget not found.');
+  }
+
+  const { data: pot } = await supabase
+    .from('budget_sub_pots')
+    .select('id, bucket_id')
+    .eq('id', subPotId)
+    .maybeSingle();
+
+  if (!pot) {
+    return fail(c, 404, 'NOT_FOUND', 'Sub-pot not found.');
+  }
+
+  const { data: potBucket } = await supabase
+    .from('budget_buckets')
+    .select('budget_id')
+    .eq('id', pot.bucket_id)
+    .maybeSingle();
+
+  if (!potBucket || potBucket.budget_id !== budget.id) {
+    return fail(c, 404, 'NOT_FOUND', 'Sub-pot not found.');
+  }
+
+  const patch: Record<string, unknown> = { updated_at: new Date().toISOString() };
+  if (parsedBody.data.name !== undefined) patch.name = parsedBody.data.name;
+  if (parsedBody.data.plannedAmountPence !== undefined) patch.planned_amount_pence = parsedBody.data.plannedAmountPence;
+
+  let bucketId = pot.bucket_id;
+  let bucketKey = parsedBody.data.bucket;
+  if (bucketKey !== undefined) {
+    const { data: newBucket } = await supabase
+      .from('budget_buckets')
+      .select('id')
+      .eq('budget_id', budget.id)
+      .eq('bucket', bucketKey)
+      .maybeSingle();
+
+    if (!newBucket) {
+      return fail(c, 400, 'INVALID_BUCKET', 'Bucket is not available for this budget.');
+    }
+    bucketId = newBucket.id;
+    patch.bucket_id = bucketId;
+  }
+
+  const { data, error } = await supabase
+    .from('budget_sub_pots')
+    .update(patch)
+    .eq('id', subPotId)
+    .select('id, bucket_id, name, planned_amount_pence')
+    .single();
+
+  if (error || !data) {
+    return fail(c, 500, 'DB_ERROR', 'Could not update sub-pot.');
+  }
+
+  const { count } = await supabase
+    .from('transactions')
+    .select('id', { count: 'exact', head: true })
+    .eq('sub_pot_id', subPotId);
+
+  const { data: bucketRow } = await supabase
+    .from('budget_buckets')
+    .select('bucket')
+    .eq('id', data.bucket_id)
+    .maybeSingle();
+
+  return ok(c, {
+    id: data.id,
+    name: data.name,
+    bucket: (bucketRow?.bucket ?? bucketKey ?? 'needs') as BucketKey,
+    plannedAmountPence: Number(data.planned_amount_pence),
+    transactionCount: count ?? 0,
+    bucketId: data.bucket_id,
+  });
+});
+
+budgetsRouter.delete('/:month/subpots/:id', async (c) => {
+  const parsedMonth = monthParamSchema.safeParse(c.req.param('month'));
+  const subPotId = c.req.param('id');
+  if (!parsedMonth.success || !z.string().uuid().safeParse(subPotId).success) {
+    return fail(c, 400, 'INVALID_INPUT', 'Invalid month or sub-pot ID.');
+  }
+
+  const userId = c.get('authUser').id;
+  const supabase = getSupabaseAdmin();
+
+  const { data: budget } = await supabase
+    .from('budgets')
+    .select('id')
+    .eq('owner_user_id', userId)
+    .eq('month', parsedMonth.data)
+    .maybeSingle();
+
+  if (!budget) {
+    return fail(c, 404, 'NOT_FOUND', 'Budget not found.');
+  }
+
+  const { data: pot } = await supabase
+    .from('budget_sub_pots')
+    .select('id, bucket_id')
+    .eq('id', subPotId)
+    .maybeSingle();
+
+  if (!pot) {
+    return fail(c, 404, 'NOT_FOUND', 'Sub-pot not found.');
+  }
+
+  const { data: potBucket } = await supabase
+    .from('budget_buckets')
+    .select('budget_id')
+    .eq('id', pot.bucket_id)
+    .maybeSingle();
+
+  if (!potBucket || potBucket.budget_id !== budget.id) {
+    return fail(c, 404, 'NOT_FOUND', 'Sub-pot not found.');
+  }
+
+  const { count } = await supabase
+    .from('transactions')
+    .select('id', { count: 'exact', head: true })
+    .eq('sub_pot_id', subPotId);
+
+  if ((count ?? 0) > 0) {
+    return fail(c, 409, 'SUB_POT_IN_USE', 'This sub-pot has linked transactions and cannot be deleted.');
+  }
+
+  const { error } = await supabase
+    .from('budget_sub_pots')
+    .delete()
+    .eq('id', subPotId);
+
+  if (error) {
+    return fail(c, 500, 'DB_ERROR', 'Could not delete sub-pot.');
+  }
+
+  return ok(c, { deletedId: subPotId });
+});
+
+})
+
