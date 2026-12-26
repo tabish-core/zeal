@@ -75,7 +75,7 @@ export function validatePercentages(
   }
 
   return {
-    parsed: hasFieldError ? null : (parsed as BudgetPercentages),
+    parsed: hasFieldError || totalError !== null ? null : (parsed as BudgetPercentages),
     fieldErrors,
     total,
     remaining,

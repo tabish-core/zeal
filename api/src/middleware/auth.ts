@@ -1,11 +1,13 @@
 import type { MiddlewareHandler } from 'hono';
 
 import { fail } from '../lib/response';
-import { getSupabaseAdmin } from '../lib/supabase';
+import { getSupabaseAuthClient } from '../lib/supabase';
 
 export interface AuthenticatedUser {
   readonly id: string;
   readonly email: string | null;
+  /** Server-verified access token used to build the user-scoped DB client. */
+  readonly accessToken: string;
 }
 
 export interface AuthEnv {
@@ -17,6 +19,10 @@ export interface AuthEnv {
 /**
  * Verifies the Supabase Auth JWT from Authorization header.
  * Never trusts client-provided user IDs.
+ *
+ * Verification uses the publishable-key auth client; the service-role client
+ * is reserved for genuinely administrative operations and must never gate
+ * ordinary authenticated traffic.
  */
 export const requireAuth: MiddlewareHandler<AuthEnv> = async (c, next) => {
   const header = c.req.header('authorization') ?? '';
@@ -26,7 +32,7 @@ export const requireAuth: MiddlewareHandler<AuthEnv> = async (c, next) => {
   }
 
   const token = match[1].trim();
-  const supabase = getSupabaseAdmin();
+  const supabase = getSupabaseAuthClient();
   const { data, error } = await supabase.auth.getUser(token);
 
   if (error || !data.user) {
@@ -36,6 +42,7 @@ export const requireAuth: MiddlewareHandler<AuthEnv> = async (c, next) => {
   c.set('authUser', {
     id: data.user.id,
     email: data.user.email ?? null,
+    accessToken: token,
   });
 
   await next();

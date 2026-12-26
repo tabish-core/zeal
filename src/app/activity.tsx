@@ -1,51 +1,187 @@
-import { router } from 'expo-router';
-import { Pressable, StyleSheet, Text } from 'react-native';
+import { useState } from 'react';
+import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { FlashList } from '@shopify/flash-list';
 
 import { InfoCard, ScreenContainer } from '@/components/ScreenContainer';
-import { palette, radii, spacing, touchTarget, typography } from '@/constants/theme';
+import { TransactionEntryModal } from '@/components/TransactionEntryModal';
+import { borderWidth, palette, radii, spacing, touchTarget, typography } from '@/constants/theme';
+import { BUCKET_ORDER } from '@/services/budgetService';
+import { getAccessToken } from '@/services/session';
+import { createTransaction, deleteTransaction, updateTransaction, type TransactionItem } from '@/services/transactionsApi';
+import { useTransactionsInfiniteQuery } from '@/hooks/useTransactionsQuery';
+import { formatGbp } from '@/services/moneyFormat';
+import { getCurrentUkMonth, shiftMonth, formatMonthLabel } from '@/services/date';
 
 export default function ActivityScreen() {
+  const [month, setMonth] = useState<string | undefined>(getCurrentUkMonth());
+  const [search, setSearch] = useState('');
+  const [bucketFilter, setBucketFilter] = useState<string | undefined>(undefined);
+  const [modalVisible, setModalVisible] = useState(false);
+  const [editing, setEditing] = useState<TransactionItem | null>(null);
+
+  const filters = {
+    month: month as any,
+    search: search || undefined,
+    bucket: (bucketFilter as any) || undefined,
+    limit: 20,
+  };
+  const query = useTransactionsInfiniteQuery(filters);
+  const items = query.data?.pages.flatMap((page) => page.items) ?? [];
+
+  const handleCreate = async (input: any) => {
+    const token = await getAccessToken();
+    await createTransaction(input, token);
+    await query.refetch();
+  };
+
+  const handleUpdate = async (input: any) => {
+    if (!editing) return;
+    const token = await getAccessToken();
+    await updateTransaction(editing.id, input, token);
+    await query.refetch();
+  };
+
+  const handleDelete = async () => {
+    if (!editing) return;
+    const token = await getAccessToken();
+    await deleteTransaction(editing.id, token);
+    await query.refetch();
+  };
+
   return (
-    <ScreenContainer
-      title="Activity"
-      subtitle="Track income and spending against your monthly plan."
-    >
-      <InfoCard
-        title="No transactions yet"
-        description="You have not added any transactions. Transaction logging is not active in this build; you can plan your monthly allocations in Budget."
-        statusLabel="Empty"
-      >
-        <Pressable
-          onPress={() => router.push('/budget')}
-          accessibilityRole="button"
-          accessibilityLabel="Go to Budget calculator"
-          style={({ pressed }) => [styles.button, pressed ? styles.buttonPressed : null]}
-        >
-          <Text style={styles.buttonText}>Go to Budget</Text>
-        </Pressable>
-      </InfoCard>
+    <ScreenContainer title="Activity" subtitle="Transactions and spending">
+      <View style={styles.filters}>
+        <View style={styles.monthRow}>
+          <Pressable onPress={() => setMonth((prev) => (prev ? shiftMonth(prev, -1) : prev))} style={styles.smallButton}>
+            <Text style={styles.smallButtonText}>Prev</Text>
+          </Pressable>
+          <Pressable onPress={() => setMonth(undefined)} style={styles.smallButton}>
+            <Text style={styles.smallButtonText}>{month ? formatMonthLabel(month) : 'All months'}</Text>
+          </Pressable>
+          <Pressable onPress={() => setMonth((prev) => (prev ? shiftMonth(prev, 1) : prev))} style={styles.smallButton}>
+            <Text style={styles.smallButtonText}>Next</Text>
+          </Pressable>
+          {month ? (
+            <Pressable onPress={() => setMonth(undefined)} style={styles.smallButton}>
+              <Text style={styles.smallButtonText}>All</Text>
+            </Pressable>
+          ) : (
+            <Pressable onPress={() => setMonth(getCurrentUkMonth())} style={styles.smallButton}>
+              <Text style={styles.smallButtonText}>This month</Text>
+            </Pressable>
+          )}
+        </View>
+        <TextInput value={search} onChangeText={setSearch} placeholder="Search transactions" style={styles.search} />
+        <View style={styles.chips}>
+          <Pressable onPress={() => setBucketFilter(undefined)} style={[styles.chip, !bucketFilter ? styles.chipSelected : null]}>
+            <Text style={styles.chipText}>All</Text>
+          </Pressable>
+          <Pressable onPress={() => setBucketFilter('none')} style={[styles.chip, bucketFilter === 'none' ? styles.chipSelected : null]}>
+            <Text style={styles.chipText}>Unassigned</Text>
+          </Pressable>
+          {BUCKET_ORDER.map((bucket) => (
+            <Pressable key={bucket} onPress={() => setBucketFilter(bucket)} style={[styles.chip, bucketFilter === bucket ? styles.chipSelected : null]}>
+              <Text style={styles.chipText}>{bucket}</Text>
+            </Pressable>
+          ))}
+        </View>
+      </View>
+
+      {query.isLoading ? (
+        <View style={styles.skeletonList}>
+          {[0, 1, 2, 3].map((row) => (
+            <View key={row} style={styles.skeletonRow}>
+              <View style={styles.skeletonLine} />
+              <View style={[styles.skeletonLine, { width: 72 }]} />
+            </View>
+          ))}
+        </View>
+      ) : query.isError ? (
+        <InfoCard title="Could not load transactions" description="Try again.">
+          <Pressable onPress={() => void query.refetch()} style={styles.primaryButton}>
+            <Text style={styles.primaryButtonText}>Retry</Text>
+          </Pressable>
+        </InfoCard>
+      ) : items.length === 0 ? (
+        <InfoCard title="No transactions" description="Add your first transaction to start tracking spending.">
+          <Pressable onPress={() => { setEditing(null); setModalVisible(true); }} style={styles.primaryButton}>
+            <Text style={styles.primaryButtonText}>Add transaction</Text>
+          </Pressable>
+        </InfoCard>
+      ) : (
+        <FlashList
+          data={items}
+          keyExtractor={(item) => item.id}
+          renderItem={({ item }) => (
+            <Pressable
+              onPress={() => { setEditing(item); setModalVisible(true); }}
+              style={styles.row}
+              accessibilityRole="button"
+              accessibilityLabel={`Edit transaction ${item.description}`}
+            >
+              <View style={styles.rowMain}>
+                <Text style={styles.rowTitle}>{item.description}</Text>
+                <Text style={styles.rowMeta}>{item.transactionDate}{item.bucket ? ` · ${item.bucket}` : ''}</Text>
+              </View>
+              <Text style={[styles.rowAmount, { color: item.amountPence < 0 ? palette.success : palette.textPrimary }]}>
+                {formatGbp(item.amountPence as any)}
+              </Text>
+            </Pressable>
+          )}
+          contentContainerStyle={styles.listContent}
+          ListFooterComponent={
+            query.hasNextPage ? (
+              <Pressable onPress={() => void query.fetchNextPage()} style={styles.loadMore}>
+                <Text style={styles.loadMoreText}>{query.isFetchingNextPage ? 'Loading…' : 'Load more'}</Text>
+              </Pressable>
+            ) : items.length > 0 ? (
+              <Text style={styles.endText}>All caught up.</Text>
+            ) : undefined
+          }
+        />
+      )}
+
+      <Pressable onPress={() => { setEditing(null); setModalVisible(true); }} style={styles.fab}>
+        <Text style={styles.fabText}>Add transaction</Text>
+      </Pressable>
+
+      <TransactionEntryModal
+        visible={modalVisible}
+        mode={editing ? 'edit' : 'create'}
+        month={month ?? getCurrentUkMonth()}
+        initial={editing}
+        onClose={() => { setModalVisible(false); setEditing(null); }}
+        onDelete={editing ? handleDelete : undefined}
+        onSubmit={editing ? handleUpdate : handleCreate}
+      />
     </ScreenContainer>
   );
 }
 
 const styles = StyleSheet.create({
-  button: {
-    backgroundColor: palette.primary,
-    borderRadius: radii.button,
-    minHeight: touchTarget.android,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: spacing.lg,
-    paddingVertical: spacing.md,
-    marginTop: spacing.xs,
-  },
-  buttonPressed: {
-    backgroundColor: palette.primaryPressed,
-  },
-  buttonText: {
-    ...typography.body,
-    fontWeight: '600',
-    color: palette.surface,
-  },
+  filters: { gap: spacing.md },
+  monthRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+  smallButton: { paddingHorizontal: spacing.sm, paddingVertical: spacing.xs, borderRadius: radii.button, borderWidth: borderWidth.default, borderColor: palette.border, backgroundColor: palette.surface },
+  smallButtonText: { ...typography.caption, color: palette.textPrimary },
+  search: { backgroundColor: palette.surfaceSubtle, borderWidth: borderWidth.default, borderColor: palette.border, borderRadius: radii.input, paddingHorizontal: spacing.md, paddingVertical: spacing.sm, minHeight: touchTarget.ios, color: palette.textPrimary },
+  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+  chip: { paddingHorizontal: spacing.md, paddingVertical: spacing.sm, borderRadius: radii.button, borderWidth: borderWidth.default, borderColor: palette.border, backgroundColor: palette.surfaceSubtle },
+  chipSelected: { borderColor: palette.primary, backgroundColor: palette.surface },
+  chipText: { ...typography.label, color: palette.textPrimary, textTransform: 'capitalize' },
+  row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.md, paddingVertical: spacing.md, borderBottomWidth: borderWidth.default, borderBottomColor: palette.border },
+  rowMain: { flex: 1, gap: 2 },
+  rowTitle: { ...typography.body, fontWeight: '600', color: palette.textPrimary },
+  rowMeta: { ...typography.caption, color: palette.textSecondary },
+  rowAmount: { ...typography.sectionTitle },
+  primaryButton: { backgroundColor: palette.primary, borderRadius: radii.button, minHeight: touchTarget.android, alignItems: 'center', justifyContent: 'center', paddingHorizontal: spacing.lg },
+  primaryButtonText: { ...typography.body, fontWeight: '600', color: palette.surface },
+  loadMore: { alignItems: 'center', paddingVertical: spacing.md },
+  loadMoreText: { ...typography.label, color: palette.primary },
+  endText: { ...typography.caption, color: palette.textSecondary, textAlign: 'center', paddingVertical: spacing.md },
+  fab: { backgroundColor: palette.primary, borderRadius: radii.button, minHeight: touchTarget.android, alignItems: 'center', justifyContent: 'center', paddingHorizontal: spacing.lg, marginTop: spacing.md },
+  fabText: { ...typography.body, fontWeight: '600', color: palette.surface },
+  skeletonList: { backgroundColor: palette.surface, borderWidth: borderWidth.default, borderColor: palette.border, borderRadius: radii.card, padding: spacing.lg, gap: spacing.lg },
+  skeletonRow: { flexDirection: 'row', justifyContent: 'space-between', gap: spacing.md },
+  skeletonLine: { height: 16, flex: 1, maxWidth: '55%', borderRadius: radii.tag, backgroundColor: palette.surfaceSubtle },
+  listContent: { paddingBottom: spacing.lg },
 });
-

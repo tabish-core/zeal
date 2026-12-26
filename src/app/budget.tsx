@@ -62,6 +62,10 @@ function penceToInput(pence: Pence): string {
 
 let nextId = 1;
 const createId = (prefix: string) => `${prefix}-${Date.now()}-${nextId++}`;
+const createIncomeRequestId = () => 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (part) => {
+  const randomNibble = Math.floor(Math.random() * 16);
+  return (part === 'x' ? randomNibble : (randomNibble & 0x3) | 0x8).toString(16);
+});
 
 export default function BudgetScreen() {
   const dispatch = useAppDispatch();
@@ -84,9 +88,14 @@ export default function BudgetScreen() {
   const [subPotForm, setSubPotForm] = useState<SubPotFormState | null>(null);
 
   const loadRemote = useCallback(async (targetMonth: string) => {
-    if (useMocks || !apiBaseUrl) {
+    if (useMocks) {
       setRemoteLoading(false);
       setRemoteError(null);
+      return;
+    }
+    if (!apiBaseUrl) {
+      setRemoteLoading(false);
+      setRemoteError('API base URL is not configured.');
       return;
     }
     setRemoteLoading(true);
@@ -153,7 +162,7 @@ export default function BudgetScreen() {
     [splitResult, subPotsByBucket],
   );
 
-  const isRemote = !useMocks && Boolean(apiBaseUrl);
+  const isRemote = !useMocks;
 
   if (!hydrated || remoteLoading) {
     return (
@@ -209,6 +218,10 @@ export default function BudgetScreen() {
 
     setSaving(true);
     setSaveError(null);
+    const requestId = incomeForm.requestId ?? createIncomeRequestId();
+    if (!incomeForm.editingId && !incomeForm.requestId) {
+      setIncomeForm({ ...incomeForm, requestId });
+    }
     try {
       if (isRemote) {
         const token = await getAccessToken();
@@ -221,6 +234,7 @@ export default function BudgetScreen() {
           dispatch(updateIncomeEntry(updated));
         } else {
           const created = await createIncomeEntryRemote(month as any, {
+            id: requestId,
             label,
             type: incomeForm.type,
             amountPence: pence,
@@ -400,10 +414,10 @@ export default function BudgetScreen() {
         incomeEntries={incomeEntries}
         incomeForm={incomeForm}
         onStartAddIncome={() =>
-          setIncomeForm({ editingId: null, label: '', type: 'salary', amountInput: '', error: null })
+          setIncomeForm({ editingId: null, requestId: createIncomeRequestId(), label: '', type: 'salary', amountInput: '', error: null })
         }
         onStartEditIncome={(entry) =>
-          setIncomeForm({ editingId: entry.id, label: entry.label, type: entry.type, amountInput: penceToInput(entry.amount), error: null })
+          setIncomeForm({ editingId: entry.id, requestId: null, label: entry.label, type: entry.type, amountInput: penceToInput(entry.amount), error: null })
         }
         onUpdateIncomeForm={handleUpdateIncomeForm}
         onSaveIncomeForm={() => void handleSaveIncomeForm()}

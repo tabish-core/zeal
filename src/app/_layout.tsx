@@ -3,6 +3,7 @@ import { DefaultTheme, ThemeProvider, router, useSegments } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { useEffect } from 'react';
 import { StyleSheet, View } from 'react-native';
+import { KeyboardProvider } from 'react-native-keyboard-controller';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { Provider } from 'react-redux';
 
@@ -163,13 +164,15 @@ export default function RootLayout() {
   return (
     <Provider store={store}>
       <QueryClientProvider client={queryClient}>
-        <SafeAreaProvider>
-          <ThemeProvider value={DefaultTheme}>
-            <BudgetHydrator />
-            <AuthBootstrap />
-            <RouteGuard />
-          </ThemeProvider>
-        </SafeAreaProvider>
+        <KeyboardProvider>
+          <SafeAreaProvider>
+            <ThemeProvider value={DefaultTheme}>
+              <BudgetHydrator />
+              <AuthBootstrap />
+              <RouteGuard />
+            </ThemeProvider>
+          </SafeAreaProvider>
+        </KeyboardProvider>
       </QueryClientProvider>
     </Provider>
   );

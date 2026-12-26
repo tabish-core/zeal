@@ -47,3 +47,5 @@ example
 .vscode
 
 /scripts
+
+tests

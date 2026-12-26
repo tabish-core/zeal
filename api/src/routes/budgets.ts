@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { Hono } from 'hono';
 import { z } from 'zod';
 
@@ -8,7 +9,8 @@ import {
   type BucketKey,
 } from '../lib/budgetCalc';
 import { fail, ok } from '../lib/response';
-import { getSupabaseAdmin } from '../lib/supabase';
+import { logDbError } from '../lib/dbLog';
+import { getUserSupabase, type DbClient } from '../lib/supabase';
 import { requireAuth, type AuthEnv } from '../middleware/auth';
 
 const bucketSchema = z.enum(['needs', 'wants', 'savings', 'debt']);
@@ -33,6 +35,7 @@ const splitSchema = z
   );
 
 const incomeSchema = z.object({
+  id: z.string().uuid().optional(),
   label: z.string().trim().min(1).max(120),
   type: z.enum(['salary', 'one_off']),
   amountPence: z.number().int().positive(),
@@ -60,35 +63,70 @@ export const budgetsRouter = new Hono<AuthEnv>();
 
 budgetsRouter.use('*', requireAuth);
 
-async function getOrCreatePrivateBudgetId(userId: string, month: string): Promise<string> {
-  const supabase = getSupabaseAdmin();
-  const { data: existing } = await supabase
+async function getOrCreatePrivateBudgetId(
+  supabase: DbClient,
+  userId: string,
+  month: string,
+): Promise<string> {
+  // The budgets.owner_user_id FK targets profiles(id). Ensure the verified
+  // user's own profile row exists through the user-scoped client before budget
+  // creation; the profiles own-row INSERT policy authorizes exactly this.
+  const profileResult = await supabase
+    .from('profiles')
+    .upsert(
+      { id: userId, display_name: null, currency: 'GBP' },
+      { onConflict: 'id', ignoreDuplicates: true },
+    );
+  if (profileResult.error) {
+    logDbError('profiles', profileResult.error);
+    throw new Error('Failed to ensure profile row.');
+  }
+
+  const existingResult = await supabase
     .from('budgets')
     .select('id')
     .eq('owner_user_id', userId)
     .eq('month', month)
     .maybeSingle();
+  if (existingResult.error) {
+    logDbError('budgets', existingResult.error);
+    throw new Error('Failed to load monthly budget.');
+  }
+  if (existingResult.data?.id) return existingResult.data.id;
 
-  if (existing?.id) return existing.id;
-
-  const { data: created, error } = await supabase
+  const budgetInsert = { id: randomUUID(), owner_user_id: userId, month, currency: 'GBP' };
+  const { error } = await supabase
     .from('budgets')
-    .insert({ owner_user_id: userId, month, currency: 'GBP' })
-    .select('id')
-    .single();
+    .insert(budgetInsert)
 
-  if (error || !created?.id) {
+  if (error) {
+    logDbError('budgets', error);
+    if (error.code === '23505') {
+      const racedBudget = await supabase
+        .from('budgets')
+        .select('id')
+        .eq('owner_user_id', userId)
+        .eq('month', month)
+        .maybeSingle();
+      if (!racedBudget.error && racedBudget.data?.id) return racedBudget.data.id;
+    }
     throw new Error('Failed to create monthly budget.');
   }
 
   const defaultRows = BUCKET_ORDER.map((bucket) => ({
-    budget_id: created.id,
+    budget_id: budgetInsert.id,
     bucket,
     percentage: DEFAULT_PERCENTAGES[bucket],
   }));
-  await supabase.from('budget_buckets').insert(defaultRows);
+  const { error: bucketSeedError } = await supabase
+    .from('budget_buckets')
+    .insert(defaultRows);
+  if (bucketSeedError) {
+    logDbError('budget_buckets', bucketSeedError);
+    throw new Error('Failed to seed budget buckets.');
+  }
 
-  return created.id;
+  return budgetInsert.id;
 }
 
 budgetsRouter.get('/:month', async (c) => {
@@ -99,20 +137,30 @@ budgetsRouter.get('/:month', async (c) => {
 
   const month = parsedMonth.data;
   const userId = c.get('authUser').id;
-  const supabase = getSupabaseAdmin();
+  const supabase = getUserSupabase(c.get('authUser').accessToken);
 
-  const { data: budget } = await supabase
+  const budgetResult = await supabase
     .from('budgets')
     .select('id, month')
     .eq('owner_user_id', userId)
     .eq('month', month)
     .maybeSingle();
+  if (budgetResult.error) {
+    logDbError('budgets', budgetResult.error);
+    return fail(c, 500, 'DB_ERROR', 'Could not load budget.');
+  }
+  const budget = budgetResult.data;
 
-  const { data: txRows } = await supabase
+  const txResult = await supabase
     .from('transactions')
     .select('amount_pence, bucket')
     .eq('owner_user_id', userId)
     .eq('month', month);
+  if (txResult.error) {
+    logDbError('transactions', txResult.error);
+    return fail(c, 500, 'DB_ERROR', 'Could not load budget spending.');
+  }
+  const txRows = txResult.data;
 
   const actualByBucket: Record<BucketKey, number> = {
     needs: 0,
@@ -155,7 +203,7 @@ budgetsRouter.get('/:month', async (c) => {
     });
   }
 
-  const [{ data: incomeRows }, { data: bucketRows }] = await Promise.all([
+  const [incomeResult, bucketResult] = await Promise.all([
     supabase
       .from('budget_income_entries')
       .select('id, label, type, amount_pence')
@@ -166,6 +214,16 @@ budgetsRouter.get('/:month', async (c) => {
       .select('id, bucket, percentage')
       .eq('budget_id', budget.id),
   ]);
+  if (incomeResult.error) {
+    logDbError('budget_income_entries', incomeResult.error);
+    return fail(c, 500, 'DB_ERROR', 'Could not load income entries.');
+  }
+  if (bucketResult.error) {
+    logDbError('budget_buckets', bucketResult.error);
+    return fail(c, 500, 'DB_ERROR', 'Could not load bucket allocations.');
+  }
+  const incomeRows = incomeResult.data;
+  const bucketRows = bucketResult.data;
 
   const percentages: Record<BucketKey, number> = { ...DEFAULT_PERCENTAGES };
   const bucketIds = new Map<BucketKey, string>();
@@ -175,24 +233,43 @@ budgetsRouter.get('/:month', async (c) => {
     bucketIds.set(key, row.id);
   }
 
-  const potRows = bucketIds.size > 0
-    ? await supabase
-        .from('budget_sub_pots')
-        .select('id, bucket_id, name, planned_amount_pence')
-        .in('bucket_id', Array.from(bucketIds.values()))
-        .order('created_at', { ascending: true })
-    : { data: [] as Array<{ id: string; bucket_id: string; name: string; planned_amount_pence: number }> };
+  interface PotRow {
+    readonly id: string;
+    readonly bucket_id: string;
+    readonly name: string;
+    readonly planned_amount_pence: number | string;
+  }
 
-  const potIds = (potRows.data ?? []).map((row) => row.id);
-  const countRows = potIds.length > 0
-    ? await supabase
-        .from('transactions')
-        .select('sub_pot_id')
-        .in('sub_pot_id', potIds)
-    : { data: [] as Array<{ sub_pot_id: string | null }> };
+  let potRows: readonly PotRow[] = [];
+  if (bucketIds.size > 0) {
+    const potResult = await supabase
+      .from('budget_sub_pots')
+      .select('id, bucket_id, name, planned_amount_pence')
+      .in('bucket_id', Array.from(bucketIds.values()))
+      .order('created_at', { ascending: true });
+    if (potResult.error) {
+      logDbError('budget_sub_pots', potResult.error);
+      return fail(c, 500, 'DB_ERROR', 'Could not load sub-pots.');
+    }
+    potRows = (potResult.data ?? []) as readonly PotRow[];
+  }
+
+  const potIds = potRows.map((row) => row.id);
+  let countRows: readonly { readonly sub_pot_id: string | null }[] = [];
+  if (potIds.length > 0) {
+    const countResult = await supabase
+      .from('transactions')
+      .select('sub_pot_id')
+      .in('sub_pot_id', potIds);
+    if (countResult.error) {
+      logDbError('transactions', countResult.error);
+      return fail(c, 500, 'DB_ERROR', 'Could not load sub-pot usage.');
+    }
+    countRows = (countResult.data ?? []) as readonly { readonly sub_pot_id: string | null }[];
+  }
 
   const potCounts = new Map<string, number>();
-  for (const row of countRows.data ?? []) {
+  for (const row of countRows) {
     if (row.sub_pot_id) {
       potCounts.set(row.sub_pot_id, (potCounts.get(row.sub_pot_id) ?? 0) + 1);
     }
@@ -205,7 +282,7 @@ budgetsRouter.get('/:month', async (c) => {
     transactionCount: number;
     bucketId: string;
   }>>();
-  for (const row of potRows.data ?? []) {
+  for (const row of potRows) {
     const bucketEntry = Array.from(bucketIds.entries()).find(([, id]) => id === row.bucket_id);
     if (!bucketEntry) continue;
     const bucket = bucketEntry[0];
@@ -263,8 +340,13 @@ budgetsRouter.put('/:month/split', async (c) => {
   }
 
   const userId = c.get('authUser').id;
-  const budgetId = await getOrCreatePrivateBudgetId(userId, parsedMonth.data);
-  const supabase = getSupabaseAdmin();
+  const supabase = getUserSupabase(c.get('authUser').accessToken);
+  let budgetId: string;
+  try {
+    budgetId = await getOrCreatePrivateBudgetId(supabase, userId, parsedMonth.data);
+  } catch {
+    return fail(c, 500, 'DB_ERROR', 'Could not create or load the monthly budget.');
+  }
 
   const rows = BUCKET_ORDER.map((bucket) => ({
     budget_id: budgetId,
@@ -278,6 +360,7 @@ budgetsRouter.put('/:month/split', async (c) => {
     .upsert(rows, { onConflict: 'budget_id,bucket' });
 
   if (error) {
+    logDbError('budget_buckets', error);
     return fail(c, 500, 'DB_ERROR', 'Could not save bucket percentages.');
   }
 
@@ -296,21 +379,31 @@ budgetsRouter.post('/:month/income', async (c) => {
   }
 
   const userId = c.get('authUser').id;
-  const budgetId = await getOrCreatePrivateBudgetId(userId, parsedMonth.data);
-  const supabase = getSupabaseAdmin();
+  const supabase = getUserSupabase(c.get('authUser').accessToken);
+  let budgetId: string;
+  try {
+    budgetId = await getOrCreatePrivateBudgetId(supabase, userId, parsedMonth.data);
+  } catch {
+    return fail(c, 500, 'DB_ERROR', 'Could not create or load the monthly budget.');
+  }
 
-  const { data, error } = await supabase
-    .from('budget_income_entries')
-    .insert({
-      budget_id: budgetId,
-      label: parsedBody.data.label,
-      type: parsedBody.data.type,
-      amount_pence: parsedBody.data.amountPence,
-    })
-    .select('id, label, type, amount_pence')
-    .single();
+  const row = {
+    ...(parsedBody.data.id ? { id: parsedBody.data.id } : {}),
+    budget_id: budgetId,
+    label: parsedBody.data.label,
+    type: parsedBody.data.type,
+    amount_pence: parsedBody.data.amountPence,
+  };
+  const query = parsedBody.data.id
+    ? supabase.from('budget_income_entries').upsert(row, { onConflict: 'id' })
+    : supabase.from('budget_income_entries').insert(row);
+  const { data, error } = await query.select('id, label, type, amount_pence').single();
 
-  if (error || !data) {
+  if (error) {
+    logDbError('budget_income_entries', error);
+    return fail(c, 500, 'DB_ERROR', 'Could not save income entry.');
+  }
+  if (!data) {
     return fail(c, 500, 'DB_ERROR', 'Could not save income entry.');
   }
 
@@ -334,14 +427,19 @@ budgetsRouter.delete('/:month/income/:id', async (c) => {
   }
 
   const userId = c.get('authUser').id;
-  const supabase = getSupabaseAdmin();
+  const supabase = getUserSupabase(c.get('authUser').accessToken);
 
-  const { data: budget } = await supabase
+  const budgetResult = await supabase
     .from('budgets')
     .select('id')
     .eq('owner_user_id', userId)
     .eq('month', parsedMonth.data)
     .maybeSingle();
+  if (budgetResult.error) {
+    logDbError('budgets', budgetResult.error);
+    return fail(c, 500, 'DB_ERROR', 'Could not load budget.');
+  }
+  const budget = budgetResult.data;
 
   if (!budget) {
     return fail(c, 404, 'NOT_FOUND', 'Budget not found.');
@@ -354,9 +452,12 @@ budgetsRouter.delete('/:month/income/:id', async (c) => {
     .eq('budget_id', budget.id);
 
   if (error) {
+    logDbError('budget_income_entries', error);
     return fail(c, 500, 'DB_ERROR', 'Could not remove income entry.');
   }
 
+  return ok(c, { deletedId: incomeId });
+});
 
 budgetsRouter.patch('/:month/income/:id', async (c) => {
   const parsedMonth = monthParamSchema.safeParse(c.req.param('month'));
@@ -372,14 +473,19 @@ budgetsRouter.patch('/:month/income/:id', async (c) => {
   }
 
   const userId = c.get('authUser').id;
-  const supabase = getSupabaseAdmin();
+  const supabase = getUserSupabase(c.get('authUser').accessToken);
 
-  const { data: budget } = await supabase
+  const budgetResult = await supabase
     .from('budgets')
     .select('id')
     .eq('owner_user_id', userId)
     .eq('month', parsedMonth.data)
     .maybeSingle();
+  if (budgetResult.error) {
+    logDbError('budgets', budgetResult.error);
+    return fail(c, 500, 'DB_ERROR', 'Could not load budget.');
+  }
+  const budget = budgetResult.data;
 
   if (!budget) {
     return fail(c, 404, 'NOT_FOUND', 'Budget not found.');
@@ -398,7 +504,11 @@ budgetsRouter.patch('/:month/income/:id', async (c) => {
     .select('id, label, type, amount_pence')
     .single();
 
-  if (error || !data) {
+  if (error) {
+    logDbError('budget_income_entries', error);
+    return fail(c, 500, 'DB_ERROR', 'Could not update income entry.');
+  }
+  if (!data) {
     return fail(c, 404, 'NOT_FOUND', 'Income entry not found.');
   }
 
@@ -423,18 +533,28 @@ budgetsRouter.post('/:month/subpots', async (c) => {
   }
 
   const userId = c.get('authUser').id;
-  const budgetId = await getOrCreatePrivateBudgetId(userId, parsedMonth.data);
-  const supabase = getSupabaseAdmin();
+  const supabase = getUserSupabase(c.get('authUser').accessToken);
+  let budgetId: string;
+  try {
+    budgetId = await getOrCreatePrivateBudgetId(supabase, userId, parsedMonth.data);
+  } catch {
+    return fail(c, 500, 'DB_ERROR', 'Could not create or load the monthly budget.');
+  }
 
-  const { data: bucketRow } = await supabase
+  const bucketRowResult = await supabase
     .from('budget_buckets')
     .select('id')
     .eq('budget_id', budgetId)
     .eq('bucket', parsedBody.data.bucket)
     .maybeSingle();
+  if (bucketRowResult.error) {
+    logDbError('budget_buckets', bucketRowResult.error);
+    return fail(c, 500, 'DB_ERROR', 'Could not load budget buckets.');
+  }
+  const bucketRow = bucketRowResult.data;
 
   if (!bucketRow) {
-    return fail(c, 500, 'DB_ERROR', 'Budget bucket could not be loaded.');
+    return fail(c, 404, 'NOT_FOUND', 'Budget bucket not found.');
   }
 
   const { data, error } = await supabase
@@ -447,7 +567,11 @@ budgetsRouter.post('/:month/subpots', async (c) => {
     .select('id, name, planned_amount_pence')
     .single();
 
-  if (error || !data) {
+  if (error) {
+    logDbError('budget_sub_pots', error);
+    return fail(c, 500, 'DB_ERROR', 'Could not create sub-pot.');
+  }
+  if (!data) {
     return fail(c, 500, 'DB_ERROR', 'Could not create sub-pot.');
   }
 
@@ -479,34 +603,49 @@ budgetsRouter.patch('/:month/subpots/:id', async (c) => {
   }
 
   const userId = c.get('authUser').id;
-  const supabase = getSupabaseAdmin();
+  const supabase = getUserSupabase(c.get('authUser').accessToken);
 
-  const { data: budget } = await supabase
+  const budgetResult = await supabase
     .from('budgets')
     .select('id')
     .eq('owner_user_id', userId)
     .eq('month', parsedMonth.data)
     .maybeSingle();
+  if (budgetResult.error) {
+    logDbError('budgets', budgetResult.error);
+    return fail(c, 500, 'DB_ERROR', 'Could not load budget.');
+  }
+  const budget = budgetResult.data;
 
   if (!budget) {
     return fail(c, 404, 'NOT_FOUND', 'Budget not found.');
   }
 
-  const { data: pot } = await supabase
+  const potResult = await supabase
     .from('budget_sub_pots')
     .select('id, bucket_id')
     .eq('id', subPotId)
     .maybeSingle();
+  if (potResult.error) {
+    logDbError('budget_sub_pots', potResult.error);
+    return fail(c, 500, 'DB_ERROR', 'Could not load sub-pot.');
+  }
+  const pot = potResult.data;
 
   if (!pot) {
     return fail(c, 404, 'NOT_FOUND', 'Sub-pot not found.');
   }
 
-  const { data: potBucket } = await supabase
+  const potBucketResult = await supabase
     .from('budget_buckets')
     .select('budget_id')
     .eq('id', pot.bucket_id)
     .maybeSingle();
+  if (potBucketResult.error) {
+    logDbError('budget_buckets', potBucketResult.error);
+    return fail(c, 500, 'DB_ERROR', 'Could not load budget buckets.');
+  }
+  const potBucket = potBucketResult.data;
 
   if (!potBucket || potBucket.budget_id !== budget.id) {
     return fail(c, 404, 'NOT_FOUND', 'Sub-pot not found.');
@@ -519,12 +658,17 @@ budgetsRouter.patch('/:month/subpots/:id', async (c) => {
   let bucketId = pot.bucket_id;
   let bucketKey = parsedBody.data.bucket;
   if (bucketKey !== undefined) {
-    const { data: newBucket } = await supabase
+    const newBucketResult = await supabase
       .from('budget_buckets')
       .select('id')
       .eq('budget_id', budget.id)
       .eq('bucket', bucketKey)
       .maybeSingle();
+    if (newBucketResult.error) {
+      logDbError('budget_buckets', newBucketResult.error);
+      return fail(c, 500, 'DB_ERROR', 'Could not load budget buckets.');
+    }
+    const newBucket = newBucketResult.data;
 
     if (!newBucket) {
       return fail(c, 400, 'INVALID_BUCKET', 'Bucket is not available for this budget.');
@@ -540,20 +684,34 @@ budgetsRouter.patch('/:month/subpots/:id', async (c) => {
     .select('id, bucket_id, name, planned_amount_pence')
     .single();
 
-  if (error || !data) {
+  if (error) {
+    logDbError('budget_sub_pots', error);
+    return fail(c, 500, 'DB_ERROR', 'Could not update sub-pot.');
+  }
+  if (!data) {
     return fail(c, 500, 'DB_ERROR', 'Could not update sub-pot.');
   }
 
-  const { count } = await supabase
+  const countResult = await supabase
     .from('transactions')
     .select('id', { count: 'exact', head: true })
     .eq('sub_pot_id', subPotId);
+  if (countResult.error) {
+    logDbError('transactions', countResult.error);
+    return fail(c, 500, 'DB_ERROR', 'Could not load sub-pot usage.');
+  }
+  const count = countResult.count;
 
-  const { data: bucketRow } = await supabase
+  const bucketLabelResult = await supabase
     .from('budget_buckets')
     .select('bucket')
     .eq('id', data.bucket_id)
     .maybeSingle();
+  if (bucketLabelResult.error) {
+    logDbError('budget_buckets', bucketLabelResult.error);
+    return fail(c, 500, 'DB_ERROR', 'Could not load budget buckets.');
+  }
+  const bucketRow = bucketLabelResult.data;
 
   return ok(c, {
     id: data.id,
@@ -573,43 +731,63 @@ budgetsRouter.delete('/:month/subpots/:id', async (c) => {
   }
 
   const userId = c.get('authUser').id;
-  const supabase = getSupabaseAdmin();
+  const supabase = getUserSupabase(c.get('authUser').accessToken);
 
-  const { data: budget } = await supabase
+  const budgetResult = await supabase
     .from('budgets')
     .select('id')
     .eq('owner_user_id', userId)
     .eq('month', parsedMonth.data)
     .maybeSingle();
+  if (budgetResult.error) {
+    logDbError('budgets', budgetResult.error);
+    return fail(c, 500, 'DB_ERROR', 'Could not load budget.');
+  }
+  const budget = budgetResult.data;
 
   if (!budget) {
     return fail(c, 404, 'NOT_FOUND', 'Budget not found.');
   }
 
-  const { data: pot } = await supabase
+  const potResult = await supabase
     .from('budget_sub_pots')
     .select('id, bucket_id')
     .eq('id', subPotId)
     .maybeSingle();
+  if (potResult.error) {
+    logDbError('budget_sub_pots', potResult.error);
+    return fail(c, 500, 'DB_ERROR', 'Could not load sub-pot.');
+  }
+  const pot = potResult.data;
 
   if (!pot) {
     return fail(c, 404, 'NOT_FOUND', 'Sub-pot not found.');
   }
 
-  const { data: potBucket } = await supabase
+  const potBucketResult = await supabase
     .from('budget_buckets')
     .select('budget_id')
     .eq('id', pot.bucket_id)
     .maybeSingle();
+  if (potBucketResult.error) {
+    logDbError('budget_buckets', potBucketResult.error);
+    return fail(c, 500, 'DB_ERROR', 'Could not load budget buckets.');
+  }
+  const potBucket = potBucketResult.data;
 
   if (!potBucket || potBucket.budget_id !== budget.id) {
     return fail(c, 404, 'NOT_FOUND', 'Sub-pot not found.');
   }
 
-  const { count } = await supabase
+  const countResult = await supabase
     .from('transactions')
     .select('id', { count: 'exact', head: true })
     .eq('sub_pot_id', subPotId);
+  if (countResult.error) {
+    logDbError('transactions', countResult.error);
+    return fail(c, 500, 'DB_ERROR', 'Could not load sub-pot usage.');
+  }
+  const count = countResult.count;
 
   if ((count ?? 0) > 0) {
     return fail(c, 409, 'SUB_POT_IN_USE', 'This sub-pot has linked transactions and cannot be deleted.');
@@ -621,11 +799,10 @@ budgetsRouter.delete('/:month/subpots/:id', async (c) => {
     .eq('id', subPotId);
 
   if (error) {
+    logDbError('budget_sub_pots', error);
     return fail(c, 500, 'DB_ERROR', 'Could not delete sub-pot.');
   }
 
   return ok(c, { deletedId: subPotId });
 });
-
-})
 

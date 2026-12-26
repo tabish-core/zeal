@@ -3,7 +3,8 @@ import { z } from 'zod';
 
 import { toUkYearMonth } from '../lib/date';
 import { fail, ok } from '../lib/response';
-import { getSupabaseAdmin } from '../lib/supabase';
+import { logDbError } from '../lib/dbLog';
+import { getUserSupabase, type DbClient } from '../lib/supabase';
 import { requireAuth, type AuthEnv } from '../middleware/auth';
 
 const bucketSchema = z.enum(['needs', 'wants', 'savings', 'debt']);
@@ -17,7 +18,7 @@ const createTransactionSchema = z.object({
 });
 
 async function assertSubPotAccess(
-  supabase: ReturnType<typeof getSupabaseAdmin>,
+  supabase: DbClient,
   userId: string,
   subPotId: string,
 ): Promise<boolean> {
@@ -71,7 +72,7 @@ transactionsRouter.get('/', async (c) => {
   const limit = Math.min(100, Math.max(1, Number(c.req.query('limit') ?? 20) || 20));
   const offset = Math.max(0, Number(c.req.query('offset') ?? 0) || 0);
 
-  const supabase = getSupabaseAdmin();
+  const supabase = getUserSupabase(c.get('authUser').accessToken);
   let query = supabase
     .from('transactions')
     .select(
@@ -97,10 +98,21 @@ transactionsRouter.get('/', async (c) => {
 
   const { data, error, count } = await query;
   if (error) {
+    logDbError('transactions', error);
     return fail(c, 500, 'DB_ERROR', 'Could not load transactions.');
   }
 
-  const items = (data ?? []).map((row) => ({
+  const items = (data ?? []).map((row: {
+    id: string;
+    description: string;
+    amount_pence: number | string;
+    transaction_date: string;
+    month: string;
+    bucket: string | null;
+    sub_pot_id: string | null;
+    created_at: string;
+    updated_at: string;
+  }) => ({
     id: row.id,
     description: row.description,
     amountPence: Number(row.amount_pence),
@@ -129,7 +141,7 @@ transactionsRouter.post('/', async (c) => {
 
   const userId = c.get('authUser').id;
   const month = toUkYearMonth(parsed.data.transactionDate);
-  const supabase = getSupabaseAdmin();
+  const supabase = getUserSupabase(c.get('authUser').accessToken);
 
   if (parsed.data.subPotId) {
     const allowed = await assertSubPotAccess(supabase, userId, parsed.data.subPotId);
@@ -154,7 +166,11 @@ transactionsRouter.post('/', async (c) => {
     )
     .single();
 
-  if (error || !data) {
+  if (error) {
+    logDbError('transactions', error);
+    return fail(c, 500, 'DB_ERROR', 'Could not create transaction.');
+  }
+  if (!data) {
     return fail(c, 500, 'DB_ERROR', 'Could not create transaction.');
   }
 
@@ -195,11 +211,21 @@ transactionsRouter.patch('/:id', async (c) => {
     patch.transaction_date = parsed.data.transactionDate;
     patch.month = toUkYearMonth(parsed.data.transactionDate);
   }
-  if (parsed.data.bucket !== undefined) patch.bucket = parsed.data.bucket;
-  if (parsed.data.subPotId !== undefined) patch.sub_pot_id = parsed.data.subPotId;
-
   const userId = c.get('authUser').id;
-  const supabase = getSupabaseAdmin();
+  const supabase = getUserSupabase(c.get('authUser').accessToken);
+
+  if (parsed.data.bucket !== undefined) patch.bucket = parsed.data.bucket;
+  if (parsed.data.subPotId !== undefined) {
+    if (parsed.data.subPotId) {
+      const allowed = await assertSubPotAccess(supabase, userId, parsed.data.subPotId);
+      if (!allowed) {
+        return fail(c, 403, 'FORBIDDEN', 'Sub-pot is not available for this transaction.');
+      }
+      patch.sub_pot_id = parsed.data.subPotId;
+    } else {
+      patch.sub_pot_id = null;
+    }
+  }
 
   const { data, error } = await supabase
     .from('transactions')
@@ -211,7 +237,11 @@ transactionsRouter.patch('/:id', async (c) => {
     )
     .single();
 
-  if (error || !data) {
+  if (error) {
+    logDbError('transactions', error);
+    return fail(c, 500, 'DB_ERROR', 'Could not update transaction.');
+  }
+  if (!data) {
     return fail(c, 404, 'NOT_FOUND', 'Transaction not found.');
   }
 
@@ -235,7 +265,7 @@ transactionsRouter.delete('/:id', async (c) => {
   }
 
   const userId = c.get('authUser').id;
-  const supabase = getSupabaseAdmin();
+  const supabase = getUserSupabase(c.get('authUser').accessToken);
   const { error } = await supabase
     .from('transactions')
     .delete()
@@ -243,6 +273,7 @@ transactionsRouter.delete('/:id', async (c) => {
     .eq('owner_user_id', userId);
 
   if (error) {
+    logDbError('transactions', error);
     return fail(c, 500, 'DB_ERROR', 'Could not delete transaction.');
   }
 

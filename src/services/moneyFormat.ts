@@ -3,7 +3,7 @@ import type { Pence } from '@/types';
 
 const MAX_SAFE_INCOME_BIGINT = BigInt(MAX_SAFE_INCOME_PENCE);
 const COMPACT_THRESHOLD_POUNDS = 1_000_000;
-const COMPACT_UNITS: ReadonlyArray<{ value: number; suffix: string }> = [
+const COMPACT_UNITS: readonly { value: number; suffix: string }[] = [
   { value: 1e15, suffix: 'Qa' },
   { value: 1e12, suffix: 'T' },
   { value: 1e9, suffix: 'B' },
@@ -73,6 +73,7 @@ export function parseSignedGbpToPence(raw: string): { pence: Pence | null; error
   }
   return { pence: (negative ? -value : value) as Pence, error: null };
 }
+export function parseGbpToPence(raw: string): { pence: Pence | null; error: string | null } {
   const cleaned = raw.replace(/[£,\s]/g, '');
   if (cleaned === '') {
     return { pence: 0 as Pence, error: null };
@@ -89,7 +90,7 @@ export function parseSignedGbpToPence(raw: string): { pence: Pence | null; error
   const totalPence = BigInt(normalizedPounds) * 100n + BigInt(normalizedPence);
 
   if (totalPence > MAX_SAFE_INCOME_BIGINT) {
-    return { pence: null, error: null };
+    return { pence: null, error: 'Amount is above the supported maximum.' };
   }
 
   return { pence: Number(totalPence) as Pence, error: null };

@@ -5,7 +5,7 @@ import { borderWidth, palette, radii, spacing, tabularNums, touchTarget, typogra
 import type { BudgetSplitResult } from '@/services/budgetSplitResolver';
 import type { BudgetBucket, Pence } from '@/types';
 
-const BUCKET_META: ReadonlyArray<{ key: BudgetBucket; label: string; description: string }> = [
+const BUCKET_META: readonly { key: BudgetBucket; label: string; description: string }[] = [
   { key: 'needs', label: 'Needs', description: 'Essentials, bills and groceries' },
   { key: 'wants', label: 'Wants', description: 'Dining, leisure and extras' },
   { key: 'savings', label: 'Savings', description: 'Emergency fund and goals' },

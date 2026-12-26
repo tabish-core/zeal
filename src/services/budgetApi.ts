@@ -1,6 +1,7 @@
 import { apiFetch } from '@/services/apiClient';
 import { getPublicConfig } from '@/services/env';
 import type { BudgetBucket, BudgetPercentages, IncomeEntry, IncomeType, Pence, SubPot, YearMonth } from '@/types';
+import { BUCKET_ORDER } from '@/services/budgetService';
 
 export interface BudgetRemoteSnapshot {
   readonly budgetId: string | null;
@@ -12,6 +13,13 @@ export interface BudgetRemoteSnapshot {
   readonly totalIncomePence: number;
   readonly totalSpentPence: number;
   readonly remainingPence: number;
+  readonly bucketSummaries: readonly {
+    readonly bucket: BudgetBucket;
+    readonly percentage: number;
+    readonly plannedPence: number;
+    readonly spentPence: number;
+    readonly remainingPence: number;
+  }[];
 }
 
 interface ApiBucket {
@@ -72,6 +80,13 @@ function mapSnapshot(api: ApiSnapshot): BudgetRemoteSnapshot {
     totalIncomePence: api.totalIncomePence,
     totalSpentPence: api.totalSpentPence,
     remainingPence: api.remainingPence,
+    bucketSummaries: api.buckets.map((bucket) => ({
+      bucket: bucket.bucket,
+      percentage: bucket.percentage,
+      plannedPence: bucket.plannedPence,
+      spentPence: bucket.spentPence,
+      remainingPence: bucket.remainingPence,
+    })),
   };
 }
 
@@ -96,6 +111,13 @@ export async function fetchBudgetSnapshot(
       totalIncomePence: 0,
       totalSpentPence: 0,
       remainingPence: 0,
+      bucketSummaries: BUCKET_ORDER.map((bucket) => ({
+        bucket,
+        percentage: bucket === 'needs' ? 50 : bucket === 'wants' ? 20 : bucket === 'savings' ? 20 : 10,
+        plannedPence: 0,
+        spentPence: 0,
+        remainingPence: 0,
+      })),
     };
   }
   const envelope = await apiFetch<{ ok: true; data: ApiSnapshot }>(
@@ -119,12 +141,12 @@ export async function saveBudgetSplitRemote(
 
 export async function createIncomeEntryRemote(
   month: YearMonth,
-  input: { label: string; type: IncomeType; amountPence: number },
+  input: { id?: string; label: string; type: IncomeType; amountPence: number },
   accessToken: string | null,
 ): Promise<IncomeEntry> {
   const envelope = await apiFetch<{ ok: true; data: { id: string; label: string; type: IncomeType; amount: number } }>(
     `/v1/budgets/${encodeURIComponent(month)}/income`,
-    { method: 'POST', body: { label: input.label, type: input.type, amountPence: input.amountPence }, accessToken },
+    { method: 'POST', body: { id: input.id, label: input.label, type: input.type, amountPence: input.amountPence }, accessToken },
   );
   return { id: envelope.data.id, label: envelope.data.label, type: envelope.data.type, amount: envelope.data.amount as Pence };
 }

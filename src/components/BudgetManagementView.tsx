@@ -23,6 +23,7 @@ const BUCKET_META: Record<BudgetBucket, { label: string; description: string }> 
 
 export interface IncomeFormState {
   editingId: string | null;
+  requestId: string | null;
   label: string;
   type: IncomeType;
   amountInput: string;
