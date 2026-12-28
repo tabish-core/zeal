@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+
 import { Hono } from 'hono';
 import { z } from 'zod';
 
@@ -10,7 +10,7 @@ import {
 } from '../lib/budgetCalc';
 import { fail, ok } from '../lib/response';
 import { logDbError } from '../lib/dbLog';
-import { getUserSupabase, type DbClient } from '../lib/supabase';
+import { getUserSupabase } from '../lib/supabase';
 import { requireAuth, type AuthEnv } from '../middleware/auth';
 
 const bucketSchema = z.enum(['needs', 'wants', 'savings', 'debt']);
@@ -64,69 +64,20 @@ export const budgetsRouter = new Hono<AuthEnv>();
 budgetsRouter.use('*', requireAuth);
 
 async function getOrCreatePrivateBudgetId(
-  supabase: DbClient,
-  userId: string,
+  supabase: ReturnType<typeof getUserSupabase>,
   month: string,
 ): Promise<string> {
-  // The budgets.owner_user_id FK targets profiles(id). Ensure the verified
-  // user's own profile row exists through the user-scoped client before budget
-  // creation; the profiles own-row INSERT policy authorizes exactly this.
-  const profileResult = await supabase
-    .from('profiles')
-    .upsert(
-      { id: userId, display_name: null, currency: 'GBP' },
-      { onConflict: 'id', ignoreDuplicates: true },
-    );
-  if (profileResult.error) {
-    logDbError('profiles', profileResult.error);
-    throw new Error('Failed to ensure profile row.');
+  const { data, error } = await supabase.rpc(
+    'get_or_create_private_budget',
+    { target_month: month },
+  );
+
+  if (error || !data) {
+    if (error) logDbError('budgets', error);
+    throw new Error('Failed to create or load monthly budget.');
   }
 
-  const existingResult = await supabase
-    .from('budgets')
-    .select('id')
-    .eq('owner_user_id', userId)
-    .eq('month', month)
-    .maybeSingle();
-  if (existingResult.error) {
-    logDbError('budgets', existingResult.error);
-    throw new Error('Failed to load monthly budget.');
-  }
-  if (existingResult.data?.id) return existingResult.data.id;
-
-  const budgetInsert = { id: randomUUID(), owner_user_id: userId, month, currency: 'GBP' };
-  const { error } = await supabase
-    .from('budgets')
-    .insert(budgetInsert)
-
-  if (error) {
-    logDbError('budgets', error);
-    if (error.code === '23505') {
-      const racedBudget = await supabase
-        .from('budgets')
-        .select('id')
-        .eq('owner_user_id', userId)
-        .eq('month', month)
-        .maybeSingle();
-      if (!racedBudget.error && racedBudget.data?.id) return racedBudget.data.id;
-    }
-    throw new Error('Failed to create monthly budget.');
-  }
-
-  const defaultRows = BUCKET_ORDER.map((bucket) => ({
-    budget_id: budgetInsert.id,
-    bucket,
-    percentage: DEFAULT_PERCENTAGES[bucket],
-  }));
-  const { error: bucketSeedError } = await supabase
-    .from('budget_buckets')
-    .insert(defaultRows);
-  if (bucketSeedError) {
-    logDbError('budget_buckets', bucketSeedError);
-    throw new Error('Failed to seed budget buckets.');
-  }
-
-  return budgetInsert.id;
+  return data;
 }
 
 budgetsRouter.get('/:month', async (c) => {
@@ -343,7 +294,7 @@ budgetsRouter.put('/:month/split', async (c) => {
   const supabase = getUserSupabase(c.get('authUser').accessToken);
   let budgetId: string;
   try {
-    budgetId = await getOrCreatePrivateBudgetId(supabase, userId, parsedMonth.data);
+    budgetId = await getOrCreatePrivateBudgetId(supabase, parsedMonth.data);
   } catch {
     return fail(c, 500, 'DB_ERROR', 'Could not create or load the monthly budget.');
   }
@@ -382,7 +333,7 @@ budgetsRouter.post('/:month/income', async (c) => {
   const supabase = getUserSupabase(c.get('authUser').accessToken);
   let budgetId: string;
   try {
-    budgetId = await getOrCreatePrivateBudgetId(supabase, userId, parsedMonth.data);
+    budgetId = await getOrCreatePrivateBudgetId(supabase, parsedMonth.data);
   } catch {
     return fail(c, 500, 'DB_ERROR', 'Could not create or load the monthly budget.');
   }
@@ -536,7 +487,7 @@ budgetsRouter.post('/:month/subpots', async (c) => {
   const supabase = getUserSupabase(c.get('authUser').accessToken);
   let budgetId: string;
   try {
-    budgetId = await getOrCreatePrivateBudgetId(supabase, userId, parsedMonth.data);
+    budgetId = await getOrCreatePrivateBudgetId(supabase, parsedMonth.data);
   } catch {
     return fail(c, 500, 'DB_ERROR', 'Could not create or load the monthly budget.');
   }

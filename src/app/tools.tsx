@@ -41,11 +41,18 @@ export default function ToolsScreen() {
           description="Payoff ordering and repayment schedules are not yet active in this build."
           statusLabel="Inactive"
         />
-        <InfoCard
-          title="Savings Goals"
-          description="Target tracking and progress milestones are not yet active in this build."
-          statusLabel="Inactive"
-        />
+        <Pressable
+          onPress={() => router.push('/goals')}
+          accessibilityRole="button"
+          accessibilityLabel="Open Savings Goals"
+          style={({ pressed }) => [styles.actionCard, pressed ? styles.actionCardPressed : null]}
+        >
+          <View style={styles.actionHeader}>
+            <Text style={styles.actionTitle}>Savings Goals</Text>
+            <View style={styles.activeBadge}><Text style={styles.activeBadgeText}>Available</Text></View>
+          </View>
+          <Text style={styles.actionDescription}>Set a savings target, add contributions and track your progress.</Text>
+        </Pressable>
       </View>
     </ScreenContainer>
   );

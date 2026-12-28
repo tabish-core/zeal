@@ -112,6 +112,8 @@ export default function AppTabs() {
           tabBarStyle: isAuthenticated ? tabBarStyle : { display: 'none' },
         }}
       />
+      <Tabs.Screen name="goals" options={{ href: null, headerTitle: 'Savings goals' }} />
+      <Tabs.Screen name="goal/[goalId]" options={{ href: null, headerTitle: 'Goal details' }} />
       <Tabs.Screen
         name="(auth)"
         options={{

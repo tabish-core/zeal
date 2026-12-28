@@ -70,18 +70,21 @@ function AuthBootstrap() {
     let active = true;
 
     const applySession = async (userId: string, email: string | null) => {
-      const profile = await fetchUserProfile(userId);
-      if (!active) return;
-      const displayName = profile?.displayName ?? null;
-      store.dispatch(
-        setAuthenticated({
-          userId,
-          email,
-          displayName,
-          onboardingComplete: Boolean(displayName && displayName.trim().length > 0),
-        }),
-      );
-    };
+  const profile = await fetchUserProfile(userId);
+
+  if (!active) return;
+
+  store.dispatch(
+    setAuthenticated({
+      userId,
+      email,
+      displayName: profile?.displayName ?? null,
+      onboardingComplete: Boolean(
+        profile?.displayName && profile.displayName.trim().length > 0
+      ),
+    }),
+  );
+};
 
     const { data: listener } = supabase.auth.onAuthStateChange((event, session) => {
       if (!active) return;
@@ -111,43 +114,25 @@ function AuthBootstrap() {
   return null;
 }
 
+
+
 function RouteGuard() {
-  const segments = useSegments();
   const { status, onboardingComplete, isPasswordRecovery } = useAppSelector((state) => state.auth);
+  const segments = useSegments();
 
   useEffect(() => {
-    if (status === 'loading') return;
-
-    const first = segments[0];
-    const inAuthGroup = first === '(auth)';
-    const inOnboarding = first === 'onboarding';
-    const inCalculator = first === 'calculator';
-
-    if (isPasswordRecovery) {
-      if (!(inAuthGroup && segments[1] === 'reset-password')) {
-        router.replace('/(auth)/reset-password');
-      }
-      return;
-    }
-
-    if (status === 'unauthenticated') {
-      if (!inAuthGroup && !inCalculator) {
-        router.replace('/(auth)/welcome');
-      }
-      return;
-    }
-
+    if (status !== 'authenticated' || isPasswordRecovery) return;
+    const inOnboarding = segments[0] === 'onboarding';
+    const inAuth = segments[0] === '(auth)';
+    const currentAuthScreen = segments[1];
     if (!onboardingComplete) {
-      if (!inOnboarding && !inCalculator) {
-        router.replace('/onboarding');
-      }
+      if (!inOnboarding) router.replace('/onboarding');
       return;
     }
-
-    if (inAuthGroup || inOnboarding) {
+    if (inOnboarding || (inAuth && currentAuthScreen !== 'reset-password')) {
       router.replace('/');
     }
-  }, [status, onboardingComplete, isPasswordRecovery, segments]);
+  }, [isPasswordRecovery, onboardingComplete, segments, status]);
 
   if (status === 'loading') {
     return <View style={styles.loadingScreen} />;
@@ -155,6 +140,7 @@ function RouteGuard() {
 
   return <AppTabs />;
 }
+
 
 export default function RootLayout() {
   useEffect(() => {
@@ -166,11 +152,11 @@ export default function RootLayout() {
       <QueryClientProvider client={queryClient}>
         <KeyboardProvider>
           <SafeAreaProvider>
-            <ThemeProvider value={DefaultTheme}>
-              <BudgetHydrator />
+             <ThemeProvider value={DefaultTheme}> 
+               <BudgetHydrator />
               <AuthBootstrap />
-              <RouteGuard />
-            </ThemeProvider>
+              <RouteGuard /> 
+             </ThemeProvider> 
           </SafeAreaProvider>
         </KeyboardProvider>
       </QueryClientProvider>

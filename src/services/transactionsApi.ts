@@ -56,6 +56,7 @@ export async function fetchTransactions(
     `/v1/transactions?${params.toString()}`,
     { method: 'GET', accessToken },
   );
+  
   return envelope.data;
 }
 

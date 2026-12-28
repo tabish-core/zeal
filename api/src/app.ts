@@ -6,6 +6,9 @@ import { fail, ok } from './lib/response';
 import { safeRequestLogger } from './middleware/logger';
 import { budgetsRouter } from './routes/budgets';
 import { transactionsRouter } from './routes/transactions';
+import { householdsRouter } from './routes/households';
+import { dashboardRouter } from './routes/dashboard';
+import { goalsRouter } from './routes/goals';
 
 export const app = new Hono();
 
@@ -36,4 +39,7 @@ app.get('/health', (c) => ok(c, { status: 'ok' }));
 
 app.route('/v1/budgets', budgetsRouter);
 app.route('/v1/transactions', transactionsRouter);
+app.route('/v1/households', householdsRouter);
+app.route('/v1/dashboard', dashboardRouter);
+app.route('/v1/goals', goalsRouter);
 

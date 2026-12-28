@@ -35,12 +35,13 @@ export function TransactionEntryModal(props: Props) {
 
   return (
     <Modal visible={visible} animationType="slide" transparent onRequestClose={closeWithKeyboardDismissed}>
-      <Pressable
-        style={styles.backdrop}
-        onPress={() => void KeyboardController.dismiss()}
-        accessibilityLabel="Dismiss keyboard"
-        accessibilityRole="button"
-      >
+      <View style={styles.backdropContainer}>
+        <Pressable
+          style={styles.backdrop}
+          onPress={() => void KeyboardController.dismiss()}
+          accessibilityLabel="Dismiss keyboard"
+          accessibilityRole="button"
+        />
         <KeyboardAvoidingView behavior="padding" style={styles.sheet}>
           {visible ? (
             <TransactionEntryForm
@@ -50,7 +51,7 @@ export function TransactionEntryModal(props: Props) {
             />
           ) : null}
         </KeyboardAvoidingView>
-      </Pressable>
+      </View>
     </Modal>
   );
 }
@@ -263,7 +264,8 @@ function TransactionEntryForm({ mode, month, initial, onClose, onDelete, onSubmi
 }
 
 const styles = StyleSheet.create({
-  backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.35)', justifyContent: 'flex-end' },
+  backdropContainer: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, backgroundColor: 'rgba(0,0,0,0.35)', justifyContent: 'flex-end' },
+  backdrop: { ...StyleSheet.absoluteFill },
   sheet: { backgroundColor: palette.surface, borderTopLeftRadius: radii.card, borderTopRightRadius: radii.card, maxHeight: '90%' },
   content: { padding: spacing.lg, gap: spacing.md },
   title: { ...typography.sectionTitle, color: palette.textPrimary },
