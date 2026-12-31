@@ -74,7 +74,7 @@ type HonoApp = {
 async function getApp(): Promise<HonoApp | null> {
   if (LIVE_API_BASE_URL) return null;
   process.env.ALLOWED_ORIGINS ??= '';
-  const module = await import('../src/app');
+  const module = await import('../src/app.js');
   return module.app as unknown as HonoApp;
 }
 
@@ -178,7 +178,7 @@ describeLive('live Supabase integration (local API only)', () => {
       return { status, body: json as Record<string, unknown> };
     };
 
-    const month = (await import('../src/lib/date'))
+    const month = (await import('../src/lib/date.js'))
       .toUkYearMonth(new Date().toISOString().slice(0, 10));
 
     // 1. Budget load for a month with no budget -> explicit empty state, not zeros-as-data.

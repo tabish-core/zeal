@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-
+import type { BudgetPercentages, IncomeEntry, SubPot } from '@/types/budget.types';
 import {
   addIncomeEntry,
   addSubPot,
@@ -11,8 +11,7 @@ import {
   updateIncomeEntry,
   updateSubPot,
   budgetReducer,
-} from '@/store/budgetSlice';
-import type { BudgetPercentages, IncomeEntry, SubPot } from '@/types';
+} from './budgetSlice';
 
 function makeState() {
   return budgetReducer(undefined, { type: '@@INIT' });

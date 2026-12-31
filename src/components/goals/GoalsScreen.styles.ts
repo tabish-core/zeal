@@ -1,0 +1,37 @@
+import { StyleSheet } from 'react-native';
+
+import { borderWidth, palette, radii, spacing, touchTarget, typography } from '@/constants/theme';
+
+export const styles = StyleSheet.create({
+  screen: { flex: 1, backgroundColor: palette.background },
+  content: { gap: spacing.md, width: '100%', maxWidth: 760, alignSelf: 'center' },
+  headingRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: spacing.md },
+  headingText: { flex: 1, minWidth: 180, gap: spacing.xs },
+  title: { ...typography.screenTitle, color: palette.textPrimary },
+  subtitle: { ...typography.body, color: palette.textSecondary },
+  primaryButton: { minHeight: touchTarget.ios, justifyContent: 'center', alignItems: 'center', paddingHorizontal: spacing.lg, borderRadius: radii.button, backgroundColor: palette.primary },
+  primaryText: { ...typography.label, color: palette.surface },
+  card: { backgroundColor: palette.surface, borderColor: palette.border, borderWidth: borderWidth.default, borderRadius: radii.card, padding: spacing.lg, gap: spacing.md, marginBottom: spacing.md },
+  pressed: { backgroundColor: palette.surfaceSubtle },
+  row: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: spacing.sm },
+  goalName: { ...typography.sectionTitle, color: palette.textPrimary, flexShrink: 1 },
+  percent: { ...typography.label, color: palette.primary, fontVariant: ['tabular-nums'] },
+  track: { height: 10, borderRadius: radii.badge, overflow: 'hidden', backgroundColor: palette.surfaceSubtle },
+  fill: { height: 10, borderRadius: radii.badge, backgroundColor: palette.primary },
+  amount: { ...typography.label, color: palette.textPrimary, fontVariant: ['tabular-nums'] },
+  date: { ...typography.caption, color: palette.textSecondary },
+  cardActions: { flexDirection: 'row', justifyContent: 'flex-end', gap: spacing.md },
+  textAction: { minHeight: touchTarget.ios, minWidth: touchTarget.ios, justifyContent: 'center', alignItems: 'center', paddingHorizontal: spacing.sm },
+  actionText: { ...typography.label, color: palette.primary },
+  deleteText: { ...typography.label, color: palette.danger },
+  stateCard: { backgroundColor: palette.surface, borderWidth: borderWidth.default, borderColor: palette.border, borderRadius: radii.card, padding: spacing.xl, gap: spacing.md },
+  stateTitle: { ...typography.sectionTitle, color: palette.textPrimary },
+  stateText: { ...typography.body, color: palette.textSecondary },
+  secondaryButton: { minHeight: touchTarget.ios, alignSelf: 'flex-start', justifyContent: 'center', borderWidth: borderWidth.default, borderColor: palette.border, borderRadius: radii.button, paddingHorizontal: spacing.lg },
+  secondaryText: { ...typography.label, color: palette.textPrimary },
+  offlineBanner: { padding: spacing.md, borderRadius: radii.badge, backgroundColor: palette.warningSubtle },
+  offlineText: { ...typography.label, color: palette.warning },
+  freshness: { ...typography.caption, color: palette.textSecondary },
+  deleteError: { ...typography.label, color: palette.danger },
+  skeleton: { height: 148, borderRadius: radii.card, backgroundColor: palette.surfaceSubtle, marginBottom: spacing.md },
+});

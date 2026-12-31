@@ -1,4 +1,4 @@
-import type { Debt, DebtDetail, DebtInput, Repayment } from '@/services/debtsApi';
+import type { Debt, DebtDetail, DebtInput, Repayment } from '@/services/debts/debtsService';
 
 const records = new Map<string, DebtDetail>();
 export function resetMockDebts() {

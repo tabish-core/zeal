@@ -1,4 +1,4 @@
-import type { Goal, GoalContribution, GoalDetail, GoalInput } from '@/services/goalsApi';
+import type { Goal, GoalContribution, GoalDetail, GoalInput } from '@/services/goals/goalsService';
 
 const goals = new Map<string, GoalDetail>();
 export function resetMockGoals() {

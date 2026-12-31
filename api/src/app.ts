@@ -1,15 +1,14 @@
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
-
 import { getServerEnv } from './env.js';
 import { fail, ok } from './lib/response.js';
 import { safeRequestLogger } from './middleware/logger.js';
-import { budgetsRouter } from './routes/budgets.js';
-import { transactionsRouter } from './routes/transactions.js';
-import { householdsRouter } from './routes/households.js';
-import { dashboardRouter } from './routes/dashboard.js';
-import { goalsRouter } from './routes/goals.js';
-import { debtsRouter } from './routes/debts.js';
+import { budgetsRouter } from './modules/budgets/budgets.routes.js';
+import { transactionsRouter } from './modules/transactions/transactions.routes.js';
+import { householdsRouter } from './modules/households/households.routes.js';
+import { dashboardRouter } from './modules/dashboard/dashboard.routes.js';
+import { goalsRouter } from './modules/goals/goals.routes.js';
+import { debtsRouter } from './modules/debts/debts.routes.js';
 
 export const app = new Hono();
 

@@ -1,14 +1,5 @@
-/**
- * ZEAL Design System Tokens
- * Source of truth: docs/DESIGN.md
- *
- * Legacy starter exports (`Colors`, `Fonts`, `Spacing`, `MaxContentWidth`)
- * remain in use by the web tab bar and its shared components.
- */
-
-import '@/global.css';
-
 import { Platform } from 'react-native';
+import '@/global.css';
 
 /**
  * Light-first ZEAL color palette from docs/DESIGN.md §3.

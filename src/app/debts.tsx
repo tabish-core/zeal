@@ -1,8 +1,7 @@
 import { router } from 'expo-router';
-
-import { DebtsScreen } from '@/components/DebtsScreen';
-import { useDebtMutations } from '@/hooks/useDebtMutations';
-import { useDebtsQuery } from '@/hooks/useDebtsQuery';
+import { DebtsScreen } from '@/components/debts/DebtsScreen';
+import { useDebtMutations } from '@/hooks/debts/useDebtMutations';
+import { useDebtsQuery } from '@/hooks/debts/useDebtsQuery';
 
 export default function DebtsRoute() {
   const query = useDebtsQuery();

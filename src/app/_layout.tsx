@@ -1,21 +1,22 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { DefaultTheme, ThemeProvider, Redirect, router, Stack, useSegments } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { useEffect } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { View } from 'react-native';
+
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { KeyboardProvider } from 'react-native-keyboard-controller';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { Provider } from 'react-redux';
 
-import AppTabs from '@/components/app-tabs';
-import { palette } from '@/constants/theme';
-import { useBudgetHydration } from '@/hooks/useBudgetHydration';
-import { subscribeToAuth } from '@/services/authBootstrap';
-import { getSupabaseClient } from '@/services/supabase';
+import AppTabs from '@/components/navigation/AppTabs';
+import { useBudgetHydration } from '@/hooks/budget/useBudgetHydration';
+import { subscribeToAuth } from '@/services/auth/authBootstrapService';
+import { getSupabaseClient } from '@/services/auth/supabaseService';
 import { store } from '@/store';
 import { setConfigMissing } from '@/store/authSlice';
 import { useAppSelector } from '@/store/hooks';
 import { resolveAuthRedirect } from '@/utils/resolveAuthRedirect';
+import { styles } from '@/components/navigation/RootLayout.styles';
 
 SplashScreen.preventAutoHideAsync();
 
@@ -46,8 +47,6 @@ function AuthBootstrap() {
 
   return null;
 }
-
-
 
 function RouteGuard() {
   const { status, onboardingComplete, isPasswordRecovery, session } = useAppSelector((state) => state.auth);
@@ -86,7 +85,6 @@ function RouteGuard() {
   return <AppTabs key={session?.generation} />;
 }
 
-
 export default function RootLayout() {
   useEffect(() => {
     void SplashScreen.hideAsync();
@@ -97,21 +95,14 @@ export default function RootLayout() {
       <QueryClientProvider client={queryClient}>
         <KeyboardProvider>
           <SafeAreaProvider>
-             <ThemeProvider value={DefaultTheme}> 
-               <BudgetHydrator />
+            <ThemeProvider value={DefaultTheme}>
+              <BudgetHydrator />
               <AuthBootstrap />
-              <RouteGuard /> 
-             </ThemeProvider> 
+              <RouteGuard />
+            </ThemeProvider>
           </SafeAreaProvider>
         </KeyboardProvider>
       </QueryClientProvider>
     </Provider>
   );
 }
-
-const styles = StyleSheet.create({
-  loadingScreen: {
-    flex: 1,
-    backgroundColor: palette.background,
-  },
-});

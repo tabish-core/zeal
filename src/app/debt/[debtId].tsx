@@ -1,10 +1,9 @@
 import { router, useLocalSearchParams } from 'expo-router';
-
-import { DebtDetailScreen } from '@/components/DebtDetailScreen';
-import { useDebtMutations } from '@/hooks/useDebtMutations';
-import { useDebtQuery } from '@/hooks/useDebtQuery';
-import { useDebtRepaymentsQuery } from '@/hooks/useDebtRepaymentsQuery';
-import { isFinancialSessionCurrent } from '@/services/session';
+import { DebtDetailScreen } from '@/components/debts/DebtDetailScreen';
+import { useDebtMutations } from '@/hooks/debts/useDebtMutations';
+import { useDebtQuery } from '@/hooks/debts/useDebtQuery';
+import { useDebtRepaymentsQuery } from '@/hooks/debts/useDebtRepaymentsQuery';
+import { isFinancialSessionCurrent } from '@/services/auth/sessionService';
 import { selectFinancialSession } from '@/store/authSlice';
 import { useAppSelector } from '@/store/hooks';
 

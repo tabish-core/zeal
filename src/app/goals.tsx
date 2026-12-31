@@ -1,5 +1,7 @@
-import { GoalsScreen } from '@/components/GoalsScreen';
+import { GoalsScreen } from '@/components/goals/GoalsScreen';
+import { useGoalsScreen } from '@/hooks/goals/useGoalsScreen';
 
 export default function GoalsRoute() {
-  return <GoalsScreen />;
+  const screen = useGoalsScreen();
+  return <GoalsScreen {...screen} />;
 }

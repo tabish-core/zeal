@@ -1,10 +1,9 @@
 import { createSlice, type PayloadAction } from '@reduxjs/toolkit';
-
-import { BUDGET_PERCENTAGE_TOTAL, DEFAULT_BUDGET_PERCENTAGES } from '@/constants/budget';
-import { BUCKET_ORDER, canDeleteSubPot } from '@/services/budgetService';
-import { MAX_SAFE_INCOME_PENCE } from '@/services/budgetSplitResolver';
-import type { BudgetPercentages, IncomeEntry, Pence, SubPot } from '@/types';
-import { beginSession, clearAuth, setConfigMissing, suspendSession } from '@/store/authSlice';
+import { BUDGET_PERCENTAGE_TOTAL, DEFAULT_BUDGET_PERCENTAGES , BUCKET_ORDER } from '@/constants/budget';
+import { canDeleteSubPot } from '@/utils/budget/budgetCalculations';
+import { MAX_SAFE_INCOME_PENCE } from '@/utils/budget/budgetSplitResolver';
+import type { BudgetPercentages, IncomeEntry, Pence, SubPot } from '@/types/budget.types';
+import { beginSession, clearAuth, setConfigMissing, suspendSession } from './authSlice';
 
 // Account-scoped client workspace snapshots. API budget responses stay in Query.
 export interface BudgetDataSnapshot {
@@ -132,4 +131,3 @@ export const {
 } = budgetSlice.actions;
 
 export const budgetReducer = budgetSlice.reducer;
-

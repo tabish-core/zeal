@@ -1,0 +1,111 @@
+import { BUDGET_PERCENTAGE_TOTAL , BUCKET_ORDER } from '@/constants/budget';
+import type { BudgetDataSnapshot } from '@/store/budgetSlice';
+import type {
+  BucketPercentage,
+  BudgetBucket,
+  BudgetPercentages,
+  IncomeEntry,
+  IncomeType,
+  Pence,
+  SubPot,
+} from '@/types/budget.types';
+import { MAX_SAFE_INCOME_PENCE } from './budgetSplitResolver';
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const isSafeMoney = (value: unknown): value is Pence =>
+  typeof value === 'number' &&
+  Number.isSafeInteger(value) &&
+  value >= 0 &&
+  value <= MAX_SAFE_INCOME_PENCE;
+
+const isBucket = (value: unknown): value is BudgetBucket =>
+  typeof value === 'string' && (BUCKET_ORDER as readonly string[]).includes(value);
+
+const isIncomeType = (value: unknown): value is IncomeType =>
+  value === 'salary' || value === 'one_off';
+
+function parsePercentages(raw: unknown): BudgetPercentages | null {
+  if (!isRecord(raw)) return null;
+  let total = 0;
+  const result = {} as Record<BudgetBucket, BucketPercentage>;
+  for (const bucket of BUCKET_ORDER) {
+    const val = raw[bucket];
+    if (typeof val !== 'number' || !Number.isInteger(val) || val < 0 || val > BUDGET_PERCENTAGE_TOTAL) {
+      return null;
+    }
+    result[bucket] = val as BucketPercentage;
+    total += val;
+  }
+  return total === BUDGET_PERCENTAGE_TOTAL ? (result as BudgetPercentages) : null;
+}
+
+function parseIncomeEntries(raw: unknown): IncomeEntry[] | null {
+  if (!Array.isArray(raw)) return null;
+  const entries: IncomeEntry[] = [];
+  for (const item of raw) {
+    if (!isRecord(item)) return null;
+    if (
+      typeof item.id !== 'string' ||
+      !item.id ||
+      typeof item.label !== 'string' ||
+      !item.label.trim() ||
+      !isIncomeType(item.type) ||
+      !isSafeMoney(item.amount) ||
+      item.amount <= 0
+    ) {
+      return null;
+    }
+    entries.push({
+      id: item.id,
+      label: item.label.trim(),
+      type: item.type,
+      amount: item.amount,
+    });
+  }
+  return entries;
+}
+
+function parseSubPots(raw: unknown): SubPot[] | null {
+  if (!Array.isArray(raw)) return null;
+  const pots: SubPot[] = [];
+  for (const item of raw) {
+    if (!isRecord(item)) return null;
+    if (
+      typeof item.id !== 'string' ||
+      !item.id ||
+      !isBucket(item.bucket) ||
+      typeof item.name !== 'string' ||
+      !item.name.trim() ||
+      !isSafeMoney(item.plannedAmount) ||
+      typeof item.transactionCount !== 'number' ||
+      !Number.isSafeInteger(item.transactionCount) ||
+      item.transactionCount < 0
+    ) {
+      return null;
+    }
+    pots.push({
+      id: item.id,
+      bucket: item.bucket,
+      name: item.name.trim(),
+      plannedAmount: item.plannedAmount,
+      transactionCount: item.transactionCount,
+    });
+  }
+  return pots;
+}
+
+export function parsePersistedBudget(rawJson: string): BudgetDataSnapshot | null {
+  try {
+    const parsed: unknown = JSON.parse(rawJson);
+    if (!isRecord(parsed) || parsed.version !== 1) return null;
+    const percentages = parsePercentages(parsed.percentages);
+    const incomeEntries = parseIncomeEntries(parsed.incomeEntries);
+    const subPots = parseSubPots(parsed.subPots);
+    if (!percentages || !incomeEntries || !subPots) return null;
+    return { version: 1, incomeEntries, percentages, subPots };
+  } catch {
+    return null;
+  }
+}

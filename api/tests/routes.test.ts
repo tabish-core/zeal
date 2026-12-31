@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { createDbStub, type DbStub } from './support/dbStub';
+import { createDbStub, type DbStub } from './support/dbStub.js';
 
 process.env.SUPABASE_URL ??= 'https://zeal-test.supabase.co';
 process.env.SUPABASE_ANON_KEY ??= 'test-anon-key';
@@ -14,7 +14,7 @@ const harness = vi.hoisted(() => ({
   userTokens: [] as string[],
 }));
 
-vi.mock('../src/lib/supabase', () => ({
+vi.mock('../src/lib/supabase.js', () => ({
   getSupabaseAdmin: () => harness.adminClient,
   getSupabaseAuthClient: () => harness.authClient,
   getUserSupabase: (token: string) => {
@@ -31,7 +31,7 @@ type HonoApp = {
 let appCache: HonoApp | null = null;
 async function getApp(): Promise<HonoApp> {
   if (!appCache) {
-    const module = await import('../src/app');
+    const module = await import('../src/app.js');
     appCache = module.app as unknown as HonoApp;
   }
   return appCache;

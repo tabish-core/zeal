@@ -1,4 +1,4 @@
-import type { BucketPercentage, BudgetPercentages } from '@/types';
+import type { BucketPercentage, BudgetPercentages, BudgetBucket } from '@/types/budget.types';
 
 export const BUDGET_PERCENTAGE_TOTAL = 100 as const;
 
@@ -10,3 +10,4 @@ export const DEFAULT_BUDGET_PERCENTAGES: BudgetPercentages = {
   needs: 50 as BucketPercentage,
 };
 
+export const BUCKET_ORDER: readonly BudgetBucket[] = ['needs', 'wants', 'savings', 'debt'];
