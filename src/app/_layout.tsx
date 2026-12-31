@@ -9,8 +9,8 @@ import { Provider } from 'react-redux';
 
 import AppTabs from '@/components/app-tabs';
 import { palette } from '@/constants/theme';
+import { useBudgetHydration } from '@/hooks/useBudgetHydration';
 import { fetchUserProfile } from '@/services/authService';
-import { loadBudgetSnapshot, saveBudgetSnapshot } from '@/services/budgetPersistence';
 import { getSupabaseClient } from '@/services/supabase';
 import { store } from '@/store';
 import {
@@ -19,7 +19,7 @@ import {
   setConfigMissing,
   setPasswordRecovery,
 } from '@/store/authSlice';
-import { hydrateBudget, resetBudget, setHydrationFailed } from '@/store/budgetSlice';
+import { resetBudget } from '@/store/budgetSlice';
 import { useAppSelector } from '@/store/hooks';
 
 SplashScreen.preventAutoHideAsync();
@@ -34,28 +34,7 @@ const queryClient = new QueryClient({
 });
 
 function BudgetHydrator() {
-  useEffect(() => {
-    const { snapshot, error } = loadBudgetSnapshot();
-    if (error) {
-      store.dispatch(setHydrationFailed(error));
-    } else {
-      store.dispatch(hydrateBudget(snapshot));
-    }
-
-    const unsubscribe = store.subscribe(() => {
-      const state = store.getState().budget;
-      if (!state.hydrated) return;
-      saveBudgetSnapshot({
-        version: 1,
-        incomeEntries: state.incomeEntries,
-        percentages: state.percentages,
-        subPots: state.subPots,
-      });
-    });
-
-    return unsubscribe;
-  }, []);
-
+  useBudgetHydration();
   return null;
 }
 
