@@ -17,7 +17,6 @@ app.use('*', safeRequestLogger);
 
 app.use('*', async (c, next) => {
   const env = getServerEnv();
-  console.log("something 222222")
   const corsMiddleware = cors({
     origin: (origin) => {
       if (!origin) return '';
