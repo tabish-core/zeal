@@ -1,4 +1,4 @@
-import { apiFetch } from '@/services/apiClient';
+import { apiFetchData } from "@/services/apiClient";
 
 export interface Debt {
   readonly id: string;
@@ -50,18 +50,68 @@ export interface RepaymentPage {
   readonly offset: number;
 }
 
-interface Envelope<T> { readonly ok: true; readonly data: T }
-
-async function request<T>(path: string, token: string | null, method?: 'POST' | 'PATCH' | 'DELETE', body?: unknown): Promise<T> {
-  const response = await apiFetch<Envelope<T>>(path, { method, body, accessToken: token });
-  return response.data;
-}
-
-export const fetchDebts = (offset: number, token: string | null, limit = 50) => request<DebtPage>(`/v1/debts?limit=${limit}&offset=${offset}`, token);
-export const fetchDebt = (debtId: string, token: string | null, limit = 50) => request<DebtDetail>(`/v1/debts/${debtId}?limit=${limit}&offset=0`, token);
-export const fetchRepayments = (debtId: string, offset: number, token: string | null, limit = 50) => request<RepaymentPage>(`/v1/debts/${debtId}/repayments?limit=${limit}&offset=${offset}`, token);
-export const createDebt = (input: DebtInput, token: string | null) => request<Debt>('/v1/debts', token, 'POST', input);
-export const updateDebt = (debtId: string, input: Partial<DebtInput>, token: string | null) => request<Debt>(`/v1/debts/${debtId}`, token, 'PATCH', input);
-export const deleteDebt = (debtId: string, token: string | null) => request<{ deletedId: string }>(`/v1/debts/${debtId}`, token, 'DELETE');
-export const createRepayment = (debtId: string, amountPence: number, repaymentDate: string, description: string | null, token: string | null) => request<Repayment>(`/v1/debts/${debtId}/repayments`, token, 'POST', { amountPence, repaymentDate, description });
-export const deleteRepayment = (debtId: string, repaymentId: string, token: string | null) => request<{ deletedId: string }>(`/v1/debts/${debtId}/repayments/${repaymentId}`, token, 'DELETE');
+export const fetchDebts = (offset: number, token: string | null, limit = 50) =>
+  apiFetchData<DebtPage>(`/v1/debts?limit=${limit}&offset=${offset}`, {
+    accessToken: token,
+  });
+export const fetchDebt = (debtId: string, token: string | null, limit = 50) =>
+  apiFetchData<DebtDetail>(`/v1/debts/${debtId}?limit=${limit}&offset=0`, {
+    accessToken: token,
+  });
+export const fetchRepayments = (
+  debtId: string,
+  offset: number,
+  token: string | null,
+  limit = 50,
+) =>
+  apiFetchData<RepaymentPage>(
+    `/v1/debts/${debtId}/repayments?limit=${limit}&offset=${offset}`,
+    {
+      accessToken: token,
+    },
+  );
+export const createDebt = (input: DebtInput, token: string | null) =>
+  apiFetchData<Debt>("/v1/debts", {
+    method: "POST",
+    body: input,
+    accessToken: token,
+  });
+export const updateDebt = (
+  debtId: string,
+  input: Partial<DebtInput>,
+  token: string | null,
+) =>
+  apiFetchData<Debt>(`/v1/debts/${debtId}`, {
+    method: "PATCH",
+    body: input,
+    accessToken: token,
+  });
+export const deleteDebt = (debtId: string, token: string | null) =>
+  apiFetchData<{ deletedId: string }>(`/v1/debts/${debtId}`, {
+    method: "DELETE",
+    accessToken: token,
+  });
+export const createRepayment = (
+  debtId: string,
+  amountPence: number,
+  repaymentDate: string,
+  description: string | null,
+  token: string | null,
+) =>
+  apiFetchData<Repayment>(`/v1/debts/${debtId}/repayments`, {
+    method: "POST",
+    body: { amountPence, repaymentDate, description },
+    accessToken: token,
+  });
+export const deleteRepayment = (
+  debtId: string,
+  repaymentId: string,
+  token: string | null,
+) =>
+  apiFetchData<{ deletedId: string }>(
+    `/v1/debts/${debtId}/repayments/${repaymentId}`,
+    {
+      method: "DELETE",
+      accessToken: token,
+    },
+  );

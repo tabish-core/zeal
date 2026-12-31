@@ -53,3 +53,8 @@ export async function apiFetch<T>(path: string, options: ApiRequestOptions = {})
   return (await response.json()) as T;
 }
 
+export async function apiFetchData<T>(path: string, options: ApiRequestOptions = {}): Promise<T> {
+  const response = await apiFetch<{ readonly data: T }>(path, options);
+  return response.data;
+}
+
