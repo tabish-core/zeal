@@ -3,6 +3,7 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 
 import { isValidCalendarDate, toUkYearMonth } from '../lib/date.js';
+import { readPence, toSafePence } from '../lib/pence.js';
 import { fail, ok } from '../lib/response.js';
 import { logDbError } from '../lib/dbLog.js';
 import { getUserSupabase, type DbClient } from '../lib/supabase.js';
@@ -16,6 +17,8 @@ const createTransactionSchema = z.object({
   amountPence: z
     .number()
     .int()
+    .min(-Number.MAX_SAFE_INTEGER)
+    .max(Number.MAX_SAFE_INTEGER)
     .refine((value) => value !== 0, {
       message: 'Amount cannot be zero.',
     }),
@@ -142,6 +145,7 @@ transactionsRouter.get('/', async (c) => {
     .eq('owner_user_id', userId)
     .order('transaction_date', { ascending: false })
     .order('created_at', { ascending: false })
+    .order('id')
     .range(offset, offset + limit - 1);
 
   if (month) {
@@ -178,7 +182,7 @@ transactionsRouter.get('/', async (c) => {
   }) => ({
     id: row.id,
     description: row.description,
-    amountPence: Number(row.amount_pence),
+    amountPence: toSafePence(readPence(row.amount_pence)),
     transactionDate: row.transaction_date,
     month: row.month,
     bucket: row.bucket,
@@ -258,6 +262,9 @@ transactionsRouter.post('/', async (c) => {
 
   if (error) {
     logDbError('transactions', error);
+    if (error.code === 'PZ004') {
+      return fail(c, 400, 'INVALID_SUB_POT', 'Sub-pot does not belong to this budget and month.');
+    }
     return fail(c, 500, 'DB_ERROR', 'Could not create transaction.');
   }
 
@@ -270,7 +277,7 @@ transactionsRouter.post('/', async (c) => {
     {
       id: data.id,
       description: data.description,
-      amountPence: Number(data.amount_pence),
+      amountPence: toSafePence(readPence(data.amount_pence)),
       transactionDate: data.transaction_date,
       month: data.month,
       bucket: data.bucket,
@@ -403,6 +410,9 @@ transactionsRouter.patch('/:id', async (c) => {
 
   if (error) {
     logDbError('transactions', error);
+    if (error.code === 'PZ004') {
+      return fail(c, 400, 'INVALID_SUB_POT', 'Sub-pot does not belong to this budget and month.');
+    }
     return fail(c, 500, 'DB_ERROR', 'Could not update transaction.');
   }
 
@@ -413,7 +423,7 @@ transactionsRouter.patch('/:id', async (c) => {
   return ok(c, {
     id: data.id,
     description: data.description,
-    amountPence: Number(data.amount_pence),
+    amountPence: toSafePence(readPence(data.amount_pence)),
     transactionDate: data.transaction_date,
     month: data.month,
     bucket: data.bucket,

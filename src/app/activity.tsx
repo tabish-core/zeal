@@ -6,21 +6,23 @@ import { InfoCard, ScreenContainer } from '@/components/ScreenContainer';
 import { TransactionEntryModal } from '@/components/TransactionEntryModal';
 import { borderWidth, palette, radii, spacing, touchTarget, typography } from '@/constants/theme';
 import { BUCKET_ORDER } from '@/services/budgetService';
-import { assertFinancialSession } from '@/services/session';
+import { useRefreshTransactionTotals } from '@/hooks/useRefreshTransactionTotals';
 import { createTransaction, deleteTransaction, updateTransaction, writeTransaction, type CreateTransactionInput, type TransactionItem } from '@/services/transactionsApi';
 import { useDashboardBudgetQuery } from '@/hooks/useDashboardBudgetQuery';
 import { useTransactionsInfiniteQuery } from '@/hooks/useTransactionsInfiniteQuery';
 import { formatGbp } from '@/services/moneyFormat';
-import { getCurrentUkMonth, shiftMonth, formatMonthLabel } from '@/services/date';
+import { calendarDateMonth, getCurrentUkMonth, shiftMonth, formatMonthLabel, todayUkDate } from '@/services/date';
 import { selectFinancialSession } from '@/store/authSlice';
 import { useAppSelector } from '@/store/hooks';
 
 export default function ActivityScreen() {
   const session = useAppSelector(selectFinancialSession);
+  const refreshTransactionTotals = useRefreshTransactionTotals();
   const [month, setMonth] = useState<string | undefined>(getCurrentUkMonth());
   const [search, setSearch] = useState('');
   const [bucketFilter, setBucketFilter] = useState<string | undefined>(undefined);
   const [modalVisible, setModalVisible] = useState(false);
+  const [transactionDate, setTransactionDate] = useState(todayUkDate);
   const [editing, setEditing] = useState<TransactionItem | null>(null);
 
   const filters = {
@@ -30,30 +32,30 @@ export default function ActivityScreen() {
     limit: 20,
   };
   const query = useTransactionsInfiniteQuery(filters);
-  const budgetQuery = useDashboardBudgetQuery(month ?? getCurrentUkMonth(), modalVisible);
-  const items = query.data?.pages.flatMap((page) => page.items) ?? [];
-
-  const refreshTransactions = async () => {
-    assertFinancialSession(session);
-    await query.refetch();
-    assertFinancialSession(session);
+  const transactionMonth = calendarDateMonth(transactionDate);
+  const budgetQuery = useDashboardBudgetQuery(transactionMonth ?? '', modalVisible && transactionMonth !== null);
+  const openTransaction = (item: TransactionItem | null) => {
+    setEditing(item);
+    setTransactionDate(item?.transactionDate ?? todayUkDate());
+    setModalVisible(true);
   };
+  const items = query.data?.pages.flatMap((page) => page.items) ?? [];
 
   const handleCreate = async (input: CreateTransactionInput) => {
     await writeTransaction(session, (token) => createTransaction(input, token));
-    await refreshTransactions();
+    await refreshTransactionTotals();
   };
 
   const handleUpdate = async (input: CreateTransactionInput) => {
     if (!editing) return;
     await writeTransaction(session, (token) => updateTransaction(editing.id, input, token));
-    await refreshTransactions();
+    await refreshTransactionTotals();
   };
 
   const handleDelete = async () => {
     if (!editing) return;
     await writeTransaction(session, (token) => deleteTransaction(editing.id, token));
-    await refreshTransactions();
+    await refreshTransactionTotals();
   };
 
   return (
@@ -112,7 +114,7 @@ export default function ActivityScreen() {
         </InfoCard>
       ) : items.length === 0 ? (
         <InfoCard title="No transactions" description="Add your first transaction to start tracking spending.">
-          <Pressable onPress={() => { setEditing(null); setModalVisible(true); }} style={styles.primaryButton}>
+          <Pressable onPress={() => openTransaction(null)} style={styles.primaryButton}>
             <Text style={styles.primaryButtonText}>Add transaction</Text>
           </Pressable>
         </InfoCard>
@@ -122,7 +124,7 @@ export default function ActivityScreen() {
           keyExtractor={(item) => item.id}
           renderItem={({ item }) => (
             <Pressable
-              onPress={() => { setEditing(item); setModalVisible(true); }}
+              onPress={() => openTransaction(item)}
               style={styles.row}
               accessibilityRole="button"
               accessibilityLabel={`Edit transaction ${item.description}`}
@@ -149,13 +151,15 @@ export default function ActivityScreen() {
         />
       )}
 
-      <Pressable onPress={() => { setEditing(null); setModalVisible(true); }} style={styles.fab}>
+      <Pressable onPress={() => openTransaction(null)} style={styles.fab}>
         <Text style={styles.fabText}>Add transaction</Text>
       </Pressable>
 
       <TransactionEntryModal
         visible={modalVisible}
         mode={editing ? 'edit' : 'create'}
+        dateInput={transactionDate}
+        onDateChange={setTransactionDate}
         subPots={budgetQuery.data?.subPots ?? []}
         initial={editing}
         onClose={() => { setModalVisible(false); setEditing(null); }}

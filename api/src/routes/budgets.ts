@@ -8,6 +8,8 @@ import {
   DEFAULT_PERCENTAGES,
   type BucketKey,
 } from '../lib/budgetCalc.js';
+import { readPence, toSafePence } from '../lib/pence.js';
+import { readFinancialRows } from '../lib/readFinancialRows.js';
 import { fail, ok } from '../lib/response.js';
 import { logDbError } from '../lib/dbLog.js';
 import { getUserSupabase } from '../lib/supabase.js';
@@ -38,7 +40,7 @@ const incomeSchema = z.object({
   id: z.string().uuid().optional(),
   label: z.string().trim().min(1).max(120),
   type: z.enum(['salary', 'one_off']),
-  amountPence: z.number().int().positive(),
+  amountPence: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
 });
 
 const incomeUpdateSchema = incomeSchema
@@ -50,7 +52,7 @@ const incomeUpdateSchema = incomeSchema
 const subPotSchema = z.object({
   bucket: bucketSchema,
   name: z.string().trim().min(1).max(120),
-  plannedAmountPence: z.number().int().nonnegative(),
+  plannedAmountPence: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
 });
 
 const subPotUpdateSchema = subPotSchema
@@ -104,28 +106,25 @@ budgetsRouter.get('/:month', async (c) => {
   }
   const budget = budgetResult.data;
 
-  const txResult = await supabase
+  const txResult = await readFinancialRows((from, to) => supabase
     .from('transactions')
     .select('amount_pence, bucket')
     .eq('owner_user_id', userId)
-    .eq('month', month);
+    .eq('month', month)
+    .order('id')
+    .range(from, to));
   if (txResult.error) {
     logDbError('transactions', txResult.error);
     return fail(c, 500, 'DB_ERROR', 'Could not load budget spending.');
   }
   const txRows = txResult.data;
 
-  const actualByBucket: Record<BucketKey, number> = {
-    needs: 0,
-    wants: 0,
-    savings: 0,
-    debt: 0,
-  };
-  let unbucketedSpentPence = 0;
-  let totalSpentPence = 0;
+  const actualByBucket: Record<BucketKey, bigint> = { needs: 0n, wants: 0n, savings: 0n, debt: 0n };
+  let unbucketedSpentPence = 0n;
+  let totalSpentPence = 0n;
 
-  for (const row of txRows ?? []) {
-    const amount = Number(row.amount_pence);
+  for (const row of txRows) {
+    const amount = readPence(row.amount_pence);
     totalSpentPence += amount;
     if (row.bucket && (BUCKET_ORDER as readonly string[]).includes(row.bucket)) {
       actualByBucket[row.bucket as BucketKey] += amount;
@@ -140,28 +139,30 @@ budgetsRouter.get('/:month', async (c) => {
       month,
       hasBudget: false,
       totalIncomePence: 0,
-      totalSpentPence,
-      unbucketedSpentPence,
-      remainingPence: -totalSpentPence,
+      totalSpentPence: toSafePence(totalSpentPence),
+      unbucketedSpentPence: toSafePence(unbucketedSpentPence),
+      remainingPence: toSafePence(-totalSpentPence),
       percentages: DEFAULT_PERCENTAGES,
       incomeEntries: [],
       buckets: BUCKET_ORDER.map((bucket) => ({
         bucket,
         percentage: DEFAULT_PERCENTAGES[bucket],
         plannedPence: 0,
-        spentPence: actualByBucket[bucket],
-        remainingPence: -actualByBucket[bucket],
+        spentPence: toSafePence(actualByBucket[bucket]),
+        remainingPence: toSafePence(-actualByBucket[bucket]),
         subPots: [],
       })),
     });
   }
 
   const [incomeResult, bucketResult] = await Promise.all([
-    supabase
+    readFinancialRows((from, to) => supabase
       .from('budget_income_entries')
       .select('id, label, type, amount_pence')
       .eq('budget_id', budget.id)
-      .order('created_at', { ascending: true }),
+      .order('created_at')
+      .order('id')
+      .range(from, to)),
     supabase
       .from('budget_buckets')
       .select('id, bucket, percentage')
@@ -195,11 +196,13 @@ budgetsRouter.get('/:month', async (c) => {
 
   let potRows: readonly PotRow[] = [];
   if (bucketIds.size > 0) {
-    const potResult = await supabase
+    const potResult = await readFinancialRows((from, to) => supabase
       .from('budget_sub_pots')
       .select('id, bucket_id, name, planned_amount_pence')
       .in('bucket_id', Array.from(bucketIds.values()))
-      .order('created_at', { ascending: true });
+      .order('created_at')
+      .order('id')
+      .range(from, to));
     if (potResult.error) {
       logDbError('budget_sub_pots', potResult.error);
       return fail(c, 500, 'DB_ERROR', 'Could not load sub-pots.');
@@ -207,18 +210,19 @@ budgetsRouter.get('/:month', async (c) => {
     potRows = (potResult.data ?? []) as readonly PotRow[];
   }
 
-  const potIds = potRows.map((row) => row.id);
   let countRows: readonly { readonly sub_pot_id: string | null }[] = [];
-  if (potIds.length > 0) {
-    const countResult = await supabase
+  if (potRows.length > 0) {
+    const countResult = await readFinancialRows((from, to) => supabase
       .from('transactions')
-      .select('sub_pot_id')
-      .in('sub_pot_id', potIds);
+      .select('sub_pot_id, budget_sub_pots!inner(bucket_id)')
+      .in('budget_sub_pots.bucket_id', Array.from(bucketIds.values()))
+      .order('id')
+      .range(from, to));
     if (countResult.error) {
       logDbError('transactions', countResult.error);
       return fail(c, 500, 'DB_ERROR', 'Could not load sub-pot usage.');
     }
-    countRows = (countResult.data ?? []) as readonly { readonly sub_pot_id: string | null }[];
+    countRows = countResult.data;
   }
 
   const potCounts = new Map<string, number>();
@@ -243,20 +247,23 @@ budgetsRouter.get('/:month', async (c) => {
     list.push({
       id: row.id,
       name: row.name,
-      plannedAmountPence: Number(row.planned_amount_pence),
+      plannedAmountPence: toSafePence(readPence(row.planned_amount_pence)),
       transactionCount: potCounts.get(row.id) ?? 0,
       bucketId: row.bucket_id,
     });
     subPotsByBucket.set(bucket, list);
+  }
+  for (const pots of subPotsByBucket.values()) {
+    toSafePence(pots.reduce((sum, pot) => sum + BigInt(pot.plannedAmountPence), 0n));
   }
 
   const incomeEntries = (incomeRows ?? []).map((row) => ({
     id: row.id,
     label: row.label,
     type: row.type as 'salary' | 'one_off',
-    amount: Number(row.amount_pence),
+    amount: toSafePence(readPence(row.amount_pence)),
   }));
-  const totalIncomePence = incomeEntries.reduce((sum, entry) => sum + entry.amount, 0);
+  const totalIncomePence = toSafePence(incomeEntries.reduce((sum, entry) => sum + BigInt(entry.amount), 0n));
   const planned = calculateBucketAmounts(totalIncomePence, percentages);
 
   return ok(c, {
@@ -264,9 +271,9 @@ budgetsRouter.get('/:month', async (c) => {
     month,
     hasBudget: true,
     totalIncomePence,
-    totalSpentPence,
-    unbucketedSpentPence,
-    remainingPence: totalIncomePence - totalSpentPence,
+    totalSpentPence: toSafePence(totalSpentPence),
+    unbucketedSpentPence: toSafePence(unbucketedSpentPence),
+    remainingPence: toSafePence(BigInt(totalIncomePence) - totalSpentPence),
     percentages,
     incomeEntries,
     buckets: BUCKET_ORDER.map((bucket) => ({
@@ -274,8 +281,8 @@ budgetsRouter.get('/:month', async (c) => {
       bucketId: bucketIds.get(bucket) ?? null,
       percentage: percentages[bucket],
       plannedPence: planned[bucket],
-      spentPence: actualByBucket[bucket],
-      remainingPence: planned[bucket] - actualByBucket[bucket],
+      spentPence: toSafePence(actualByBucket[bucket]),
+      remainingPence: toSafePence(BigInt(planned[bucket]) - actualByBucket[bucket]),
       subPots: subPotsByBucket.get(bucket) ?? [],
     })),
   });
@@ -368,6 +375,9 @@ budgetsRouter.post('/:month/income', async (c) => {
 
   if (error) {
     logDbError('budget_income_entries', error);
+    if (error.code === 'PZ001') {
+      return fail(c, 400, 'AMOUNT_TOO_LARGE', 'Total income exceeds the supported amount.');
+    }
     return fail(c, 500, 'DB_ERROR', 'Could not save income entry.');
   }
   if (!data) {
@@ -473,6 +483,9 @@ budgetsRouter.patch('/:month/income/:id', async (c) => {
 
   if (error) {
     logDbError('budget_income_entries', error);
+    if (error.code === 'PZ001') {
+      return fail(c, 400, 'AMOUNT_TOO_LARGE', 'Total income exceeds the supported amount.');
+    }
     return fail(c, 500, 'DB_ERROR', 'Could not update income entry.');
   }
   if (!data) {
@@ -536,6 +549,9 @@ budgetsRouter.post('/:month/subpots', async (c) => {
 
   if (error) {
     logDbError('budget_sub_pots', error);
+    if (error.code === 'PZ001') {
+      return fail(c, 400, 'AMOUNT_TOO_LARGE', 'Sub-pot allocations exceed the supported amount.');
+    }
     return fail(c, 500, 'DB_ERROR', 'Could not create sub-pot.');
   }
   if (!data) {
@@ -641,7 +657,7 @@ budgetsRouter.patch('/:month/subpots/:id', async (c) => {
       return fail(c, 400, 'INVALID_BUCKET', 'Bucket is not available for this budget.');
     }
     bucketId = newBucket.id;
-    patch.bucket_id = bucketId;
+    if (bucketId !== pot.bucket_id) patch.bucket_id = bucketId;
   }
 
   const { data, error } = await supabase
@@ -653,6 +669,12 @@ budgetsRouter.patch('/:month/subpots/:id', async (c) => {
 
   if (error) {
     logDbError('budget_sub_pots', error);
+    if (error.code === 'PZ002') {
+      return fail(c, 409, 'SUB_POT_IN_USE', 'A sub-pot with transactions cannot move to another bucket.');
+    }
+    if (error.code === 'PZ001') {
+      return fail(c, 400, 'AMOUNT_TOO_LARGE', 'Sub-pot allocations exceed the supported amount.');
+    }
     return fail(c, 500, 'DB_ERROR', 'Could not update sub-pot.');
   }
   if (!data) {

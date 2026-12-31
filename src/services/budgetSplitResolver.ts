@@ -1,11 +1,9 @@
-import { BUDGET_PERCENTAGE_TOTAL, DEFAULT_BUDGET_PERCENTAGES } from '@/constants/budget';
+import { DEFAULT_BUDGET_PERCENTAGES } from '@/constants/budget';
 import type { BucketPercentage, BudgetBucket, BudgetPercentages, Pence } from '@/types';
 
-const BUCKET_ORDER: readonly BudgetBucket[] = ['needs', 'wants', 'savings', 'debt'];
+import { calculateBucketAmounts } from '../../api/src/lib/budgetCalc';
 
-export const MAX_SAFE_INCOME_PENCE = Math.floor(
-  Number.MAX_SAFE_INTEGER / BUDGET_PERCENTAGE_TOTAL,
-) as Pence;
+export const MAX_SAFE_INCOME_PENCE = Number.MAX_SAFE_INTEGER as Pence;
 
 export interface BucketAllocation {
   readonly bucket: BudgetBucket;
@@ -18,64 +16,11 @@ export interface BudgetSplitResult {
   readonly buckets: Record<BudgetBucket, BucketAllocation>;
 }
 
-function assertValidIncome(income: Pence): void {
-  if (!Number.isSafeInteger(income) || income < 0 || income > MAX_SAFE_INCOME_PENCE) {
-    throw new Error(
-      `Income must be a non-negative integer up to ${MAX_SAFE_INCOME_PENCE} pence.`,
-    );
-  }
-}
-
-function assertValidPercentages(percentages: BudgetPercentages): void {
-  let total = 0;
-
-  for (const bucket of BUCKET_ORDER) {
-    const value = percentages[bucket];
-    if (!Number.isInteger(value) || value < 0 || value > BUDGET_PERCENTAGE_TOTAL) {
-      throw new Error(`Invalid percentage for ${bucket}: must be an integer between 0 and 100.`);
-    }
-    total += value;
-  }
-
-  if (total !== BUDGET_PERCENTAGE_TOTAL) {
-    throw new Error(`Budget percentages must total ${BUDGET_PERCENTAGE_TOTAL}%, received ${total}%.`);
-  }
-}
-
-function findLargestBucket(percentages: BudgetPercentages): BudgetBucket {
-  let largest = BUCKET_ORDER[0];
-  for (let i = 1; i < BUCKET_ORDER.length; i++) {
-    const bucket = BUCKET_ORDER[i];
-    if (percentages[bucket] > percentages[largest]) {
-      largest = bucket;
-    }
-  }
-  return largest;
-}
-
 export function resolveBudgetSplit(
   income: Pence,
   percentages: BudgetPercentages = DEFAULT_BUDGET_PERCENTAGES,
 ): BudgetSplitResult {
-  assertValidIncome(income);
-  assertValidPercentages(percentages);
-
-  const amounts = {} as Record<BudgetBucket, number>;
-  let allocated = 0;
-
-  for (const bucket of BUCKET_ORDER) {
-    const raw = (income * percentages[bucket]) / BUDGET_PERCENTAGE_TOTAL;
-    const rounded = Math.round(raw);
-    amounts[bucket] = rounded;
-    allocated += rounded;
-  }
-
-  // Allocate any rounding remainder to the largest bucket so totals equal income.
-  const remainder = income - allocated;
-  if (remainder !== 0) {
-    const largest = findLargestBucket(percentages);
-    amounts[largest] += remainder;
-  }
+  const amounts = calculateBucketAmounts(income, percentages);
 
   return {
     totalIncome: income,

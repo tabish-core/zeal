@@ -11,6 +11,7 @@ export interface DbStubTableConfig {
   readonly matchEqualityFilters?: boolean;
   /** Overrides the count returned for count-exact selects on this table. */
   readonly count?: number | null;
+  readonly maxRows?: number;
   /** Non-null error simulates a database failure for this table. */
   readonly error?: unknown;
 }
@@ -27,6 +28,7 @@ export interface RecordedFromCall {
   payload: unknown;
   ignoreDuplicates?: boolean;
   terminal: 'none' | 'single' | 'maybe';
+  range?: readonly [number, number];
 }
 
 export interface DbStub {
@@ -45,7 +47,7 @@ interface DbChain {
   select: (...args: never[]) => DbChain;
   eq: (column: string, value: unknown) => DbChain;
   order: (...args: never[]) => DbChain;
-  range: (...args: never[]) => DbChain;
+  range: (from: number, to: number) => DbChain;
   is: (column: string, value: unknown) => DbChain;
   ilike: (column: string, value: unknown) => DbChain;
   in: (column: string, values: readonly unknown[]) => DbChain;
@@ -95,8 +97,10 @@ export function createDbStub(config: DbStubConfig = {}): DbStub {
         error,
       };
     }
+    const [from, to] = call.range ?? [0, rows.length - 1];
+    const maxRows = tableConfig?.maxRows ?? rows.length;
     return {
-      data: rows,
+      data: rows.slice(from, Math.min(to + 1, from + maxRows)),
       error,
       count: tableConfig?.count ?? rows.length,
     };
@@ -157,7 +161,10 @@ export function createDbStub(config: DbStubConfig = {}): DbStub {
       const chain: DbChain = {
         select: pass,
         order: pass,
-        range: pass,
+        range: (from, to) => {
+          call.range = [from, to];
+          return chain;
+        },
         eq: recordEq,
         is: recordEq,
         ilike: recordEq,

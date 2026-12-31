@@ -96,3 +96,8 @@ export function parseGbpToPence(raw: string): { pence: Pence | null; error: stri
   return { pence: Number(totalPence) as Pence, error: null };
 }
 
+
+export function formatPenceInput(pence: number): string {
+  const absolute = Math.abs(pence);
+  return `${pence < 0 ? '-' : ''}${Math.floor(absolute / 100)}.${String(absolute % 100).padStart(2, '0')}`;
+}

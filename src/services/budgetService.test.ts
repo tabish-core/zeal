@@ -2,11 +2,15 @@ import { describe, expect, it } from 'vitest';
 
 import {
   BUCKET_ORDER,
+  calculateSubPotSummary,
   calculateTotalIncome,
   canDeleteSubPot,
   validatePercentages,
 } from '@/services/budgetService';
-import type { IncomeEntry, SubPot } from '@/types';
+import { resolveBudgetSplit } from '@/services/budgetSplitResolver';
+import { calendarDateMonth } from '@/services/date';
+import { formatPenceInput, parseSignedGbpToPence } from '@/services/moneyFormat';
+import type { BudgetPercentages, IncomeEntry, Pence, SubPot } from '@/types';
 
 describe('income totals', () => {
   it('sums salary and one-off entries in integer pence', () => {
@@ -28,6 +32,7 @@ describe('income totals', () => {
         amount: Number.MAX_SAFE_INTEGER as IncomeEntry['amount'],
       },
     ];
+    entries.push({ ...entries[0], id: 'extra', amount: 1 as IncomeEntry['amount'] });
     expect(calculateTotalIncome(entries).exceedsMax).toBe(true);
   });
 });
@@ -64,5 +69,37 @@ describe('sub-pot deletion guard', () => {
 describe('bucket order contract', () => {
   it('keeps the four fixed buckets', () => {
     expect([...BUCKET_ORDER]).toEqual(['needs', 'wants', 'savings', 'debt']);
+  });
+});
+
+describe('financial previews', () => {
+  it('uses the same nonnegative two-penny allocation as the API', () => {
+    const percentages = { needs: 25, wants: 25, savings: 25, debt: 25 } as BudgetPercentages;
+    const result = resolveBudgetSplit(2 as Pence, percentages);
+    expect(Object.values(result.buckets).map((bucket) => bucket.amount)).toEqual([0, 0, 1, 1]);
+  });
+
+  it('reports fixed sub-pot amounts exactly, including over-planning and a zero bucket', () => {
+    const pot = { plannedAmount: 2 as Pence } as SubPot;
+    expect(calculateSubPotSummary(0 as Pence, [pot])).toEqual({
+      allocated: 2, remaining: -2, isOverAllocated: true, ratio: 1,
+    });
+    expect(calculateSubPotSummary(0 as Pence, []).ratio).toBe(0);
+    expect(() => calculateSubPotSummary(0 as Pence, [
+      { ...pot, plannedAmount: Number.MAX_SAFE_INTEGER as Pence }, pot,
+    ])).toThrow(RangeError);
+  });
+
+  it('derives the month only from a real calendar date', () => {
+    expect(calendarDateMonth('2028-02-29')).toBe('2028-02');
+    expect(calendarDateMonth('2027-02-29')).toBeNull();
+    expect(calendarDateMonth('2028-03')).toBeNull();
+  });
+
+  it('round-trips the largest signed amounts through transaction edit inputs', () => {
+    for (const amount of [Number.MAX_SAFE_INTEGER, -Number.MAX_SAFE_INTEGER]) {
+      expect(parseSignedGbpToPence(formatPenceInput(amount)).pence).toBe(amount);
+    }
+    expect(parseSignedGbpToPence('90071992547409.92').pence).toBeNull();
   });
 });

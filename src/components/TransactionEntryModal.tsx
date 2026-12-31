@@ -9,8 +9,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { borderWidth, palette, radii, spacing, touchTarget, typography } from '@/constants/theme';
 import { BUCKET_ORDER } from '@/services/budgetService';
-import { parseSignedGbpToPence } from '@/services/moneyFormat';
-import { todayUkDate } from '@/services/date';
+import { formatPenceInput, parseSignedGbpToPence } from '@/services/moneyFormat';
+import { calendarDateMonth } from '@/services/date';
 import type { BudgetBucket, ISODate, SubPot } from '@/types';
 import type { CreateTransactionInput, TransactionItem } from '@/services/transactionsApi';
 
@@ -18,6 +18,8 @@ interface Props {
   visible: boolean;
   mode: 'create' | 'edit';
   subPots: readonly SubPot[];
+  dateInput: string;
+  onDateChange: (value: string) => void;
   initial: TransactionItem | null;
   onClose: () => void;
   onDelete?: () => Promise<void>;
@@ -55,17 +57,20 @@ export function TransactionEntryModal(props: Props) {
   );
 }
 
-function TransactionEntryForm({ mode, subPots, initial, onClose, onDelete, onSubmit }: Props) {
+function TransactionEntryForm({ mode, subPots, initial, dateInput, onDateChange, onClose, onDelete, onSubmit }: Props) {
   const insets = useSafeAreaInsets();
   const descriptionRef = useRef<ComponentRef<typeof TextInput>>(null);
   const amountRef = useRef<ComponentRef<typeof TextInput>>(null);
   const dateRef = useRef<ComponentRef<typeof TextInput>>(null);
 
   const [description, setDescription] = useState(initial?.description ?? '');
-  const [amountInput, setAmountInput] = useState(initial ? (initial.amountPence / 100).toFixed(2) : '');
-  const [dateInput, setDateInput] = useState(initial?.transactionDate ?? todayUkDate());
+  const [amountInput, setAmountInput] = useState(initial ? formatPenceInput(initial.amountPence) : '');
   const [bucket, setBucket] = useState<BudgetBucket | null>(initial?.bucket ?? null);
-  const [subPotId, setSubPotId] = useState<string | null>(initial?.subPotId ?? null);
+  const [selectedPot, setSelectedPot] = useState(() =>
+    initial?.subPotId ? { id: initial.subPotId, month: calendarDateMonth(initial.transactionDate) } : null,
+  );
+  const transactionMonth = calendarDateMonth(dateInput);
+  const subPotId = selectedPot?.month === transactionMonth ? selectedPot?.id ?? null : null;
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -83,7 +88,7 @@ function TransactionEntryForm({ mode, subPots, initial, onClose, onDelete, onSub
       setError(amountError ?? 'Enter a non-zero amount.');
       return;
     }
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateInput)) {
+    if (!transactionMonth) {
       setError('Enter a date as YYYY-MM-DD.');
       return;
     }
@@ -95,7 +100,7 @@ function TransactionEntryForm({ mode, subPots, initial, onClose, onDelete, onSub
         amountPence: pence,
         transactionDate: dateInput as ISODate,
         bucket,
-        subPotId: subPotId && availableSubPots.some((pot) => pot.id === subPotId) ? subPotId : null,
+        subPotId: subPotId === initial?.subPotId ? undefined : subPotId,
       });
       void KeyboardController.dismiss();
       onClose();
@@ -146,7 +151,7 @@ function TransactionEntryForm({ mode, subPots, initial, onClose, onDelete, onSub
         <TextInput
           ref={dateRef}
           value={dateInput}
-          onChangeText={setDateInput}
+          onChangeText={onDateChange}
           style={styles.input}
           placeholder="2026-12-24"
           accessibilityLabel="Transaction date"
@@ -158,7 +163,7 @@ function TransactionEntryForm({ mode, subPots, initial, onClose, onDelete, onSub
         <Text style={styles.label}>Bucket</Text>
         <View style={styles.chips}>
           <Pressable
-            onPress={() => { setBucket(null); setSubPotId(null); }}
+            onPress={() => { setBucket(null); setSelectedPot(null); }}
             style={[styles.chip, bucket === null ? styles.chipSelected : null]}
             accessibilityRole="button"
             accessibilityState={{ selected: bucket === null }}
@@ -168,7 +173,12 @@ function TransactionEntryForm({ mode, subPots, initial, onClose, onDelete, onSub
           {BUCKET_ORDER.map((item) => (
             <Pressable
               key={item}
-              onPress={() => { setBucket(item); setSubPotId(null); }}
+              onPress={() => {
+                if (item !== bucket) {
+                  setBucket(item);
+                  setSelectedPot(null);
+                }
+              }}
               style={[styles.chip, bucket === item ? styles.chipSelected : null]}
               accessibilityRole="button"
               accessibilityState={{ selected: bucket === item }}
@@ -178,12 +188,12 @@ function TransactionEntryForm({ mode, subPots, initial, onClose, onDelete, onSub
           ))}
         </View>
       </View>
-      {availableSubPots.length > 0 ? (
+      {availableSubPots.length > 0 || subPotId !== null ? (
         <View style={styles.field}>
           <Text style={styles.label}>Sub-pot</Text>
           <View style={styles.chips}>
             <Pressable
-              onPress={() => setSubPotId(null)}
+              onPress={() => setSelectedPot(null)}
               style={[styles.chip, subPotId === null ? styles.chipSelected : null]}
               accessibilityRole="button"
               accessibilityState={{ selected: subPotId === null }}
@@ -193,7 +203,7 @@ function TransactionEntryForm({ mode, subPots, initial, onClose, onDelete, onSub
             {availableSubPots.map((pot) => (
               <Pressable
                 key={pot.id}
-                onPress={() => setSubPotId(pot.id)}
+                onPress={() => setSelectedPot({ id: pot.id, month: transactionMonth })}
                 style={[styles.chip, subPotId === pot.id ? styles.chipSelected : null]}
                 accessibilityRole="button"
                 accessibilityState={{ selected: subPotId === pot.id }}

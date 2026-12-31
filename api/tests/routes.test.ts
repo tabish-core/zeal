@@ -208,7 +208,7 @@ describe('sub-pot association authorization', () => {
     db = createDbStub({
       tables: {
         transactions: {
-          rows: [{ id: TX_ID, household_id: transactionHousehold, month: '2025-06', bucket: 'needs' }],
+          rows: [{ id: TX_ID, household_id: transactionHousehold, month: '2025-06', bucket: 'needs', amount_pence: 100 }],
         },
         budget_sub_pots: { rows: [{ id: SUB_POT_ID, bucket_id: 'bucket-1' }] },
         budget_buckets: { rows: [{ id: 'bucket-1', budget_id: 'bud-1', bucket: 'needs' }] },
@@ -728,5 +728,87 @@ describe('budget snapshot aggregation', () => {
     expect(data.budgetId).toBeNull();
     expect(data.totalSpentPence).toBe(775);
     expect(data.remainingPence).toBe(-775);
+  });
+});
+
+describe('financial correctness', () => {
+  it.each([
+    ['/v1/transactions', { description: 'Unsafe', amountPence: -(Number.MAX_SAFE_INTEGER + 1), transactionDate: '2025-06-15' }],
+    ['/v1/budgets/2025-06/income', { label: 'Unsafe', type: 'salary', amountPence: Number.MAX_SAFE_INTEGER + 1 }],
+    ['/v1/budgets/2025-06/subpots', { name: 'Unsafe', bucket: 'needs', plannedAmountPence: Number.MAX_SAFE_INTEGER + 1 }],
+  ])('rejects unsafe integer pence before writing to %s', async (path, body) => {
+    const response = await call(path, { method: 'POST', body });
+    expect(response.status).toBe(400);
+    expect(db.calls).toHaveLength(0);
+  });
+
+  it('preserves a sub-pot on an unrelated edit and rejects carrying it into another month', async () => {
+    db = createDbStub({
+      tables: {
+        transactions: { rows: [{ id: TX_ID, month: '2025-06', bucket: 'needs', sub_pot_id: SUB_POT_ID, household_id: null, amount_pence: 10 }] },
+        budget_sub_pots: { rows: [{ id: SUB_POT_ID, bucket_id: 'bucket-1' }] },
+        budget_buckets: { rows: [{ id: 'bucket-1', budget_id: 'bud-1', bucket: 'needs' }] },
+        budgets: { rows: [{ id: 'bud-1', owner_user_id: USER_A_ID, household_id: null, month: '2025-06' }] },
+      },
+    });
+    harness.userClient = db.client;
+    const edit = await call(`/v1/transactions/${TX_ID}`, { method: 'PATCH', body: { description: 'Updated' } });
+    expect(edit.status).toBe(200);
+    expect(edit.body.data).toMatchObject({ subPotId: SUB_POT_ID });
+    expect(db.callsFor('transactions').find((record) => record.op === 'update')?.payload).not.toHaveProperty('sub_pot_id');
+    const moved = await call(`/v1/transactions/${TX_ID}`, { method: 'PATCH', body: { transactionDate: '2025-07-01' } });
+    expect(moved.status).toBe(400);
+  });
+
+  it('includes every page of spending and subtracts a refund beyond the first response', async () => {
+    db = createDbStub({
+      tables: {
+        transactions: { maxRows: 2, rows: [
+          { amount_pence: Number.MAX_SAFE_INTEGER, bucket: 'needs', owner_user_id: USER_A_ID },
+          { amount_pence: 2, bucket: 'needs', owner_user_id: USER_A_ID },
+          { amount_pence: -3, bucket: 'needs', owner_user_id: USER_A_ID },
+        ] },
+      },
+    });
+    harness.userClient = db.client;
+    const budget = await call('/v1/budgets/2025-06');
+    expect(budget.status).toBe(200);
+    expect(budget.body.data).toMatchObject({ totalSpentPence: Number.MAX_SAFE_INTEGER - 1 });
+    const dashboard = await call('/v1/dashboard?month=2025-06');
+    expect(dashboard.status).toBe(200);
+    expect(dashboard.body.data).toMatchObject({
+      overview: { totalSpendingPence: Number.MAX_SAFE_INTEGER - 1 },
+      budgetBreakdown: ['needs', 'wants', 'savings', 'debt'].map((bucket) => ({ bucket, allocatedPercentage: 0 })),
+    });
+  });
+
+  it('keeps savings totals complete despite the database response cap', async () => {
+    db = createDbStub({ tables: {
+      goals: { rows: [{ id: SUB_POT_ID, target_amount_pence: 5 }] },
+      goal_contributions: { maxRows: 1, rows: [
+        { goal_id: SUB_POT_ID, amount_pence: 1 },
+        { goal_id: SUB_POT_ID, amount_pence: 3 },
+      ] },
+    } });
+    harness.userClient = db.client;
+    const response = await call('/v1/goals');
+    expect(response.status).toBe(200);
+    expect(response.body.data).toMatchObject([{ savedAmountPence: 4, percentageComplete: 80 }]);
+  });
+
+  it('keeps repayment history pagination independent of debt totals', async () => {
+    db = createDbStub({ tables: {
+      debts: { rows: [{ id: SUB_POT_ID, original_amount_pence: 3 }] },
+      debt_repayments: { maxRows: 1, rows: [
+        { id: TX_ID, debt_id: SUB_POT_ID, amount_pence: 1 },
+        { id: INCOME_ID, debt_id: SUB_POT_ID, amount_pence: 2 },
+      ] },
+    } });
+    harness.userClient = db.client;
+    const response = await call(`/v1/debts/${SUB_POT_ID}?limit=1`);
+    expect(response.status).toBe(200);
+    expect(response.body.data).toMatchObject({
+      repaidAmountPence: 3, outstandingBalancePence: 0, percentageRepaid: 100, repaymentCount: 2,
+    });
   });
 });

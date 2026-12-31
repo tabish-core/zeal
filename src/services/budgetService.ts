@@ -32,6 +32,9 @@ export function calculateTotalIncome(entries: readonly IncomeEntry[]): {
 } {
   let sum = 0n;
   for (const entry of entries) {
+    if (!Number.isSafeInteger(entry.amount) || entry.amount <= 0) {
+      throw new RangeError('Income entries must be positive safe integers.');
+    }
     sum += BigInt(entry.amount);
   }
   if (sum > BigInt(MAX_SAFE_INCOME_PENCE)) {
@@ -87,9 +90,16 @@ export function calculateSubPotSummary(
   bucketAmount: Pence,
   subPots: readonly SubPot[],
 ): SubPotSummary {
-  let sum = 0;
+  let total = 0n;
   for (const pot of subPots) {
-    sum += pot.plannedAmount;
+    if (!Number.isSafeInteger(pot.plannedAmount) || pot.plannedAmount < 0) {
+      throw new RangeError('Sub-pot amounts must be non-negative safe integers.');
+    }
+    total += BigInt(pot.plannedAmount);
+  }
+  const sum = Number(total);
+  if (!Number.isSafeInteger(sum)) {
+    throw new RangeError('Sub-pot total exceeds the supported range.');
   }
   const remaining = bucketAmount - sum;
   const ratio = bucketAmount > 0 ? Math.min(1, sum / bucketAmount) : sum > 0 ? 1 : 0;

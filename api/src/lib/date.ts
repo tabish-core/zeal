@@ -11,15 +11,9 @@ export function isValidCalendarDate(value: string): boolean {
     return false;
   }
 
-  const [year, month, day] = value.split('-').map(Number);
-
-  const date = new Date(Date.UTC(year, month - 1, day));
-
-  return (
-    date.getUTCFullYear() === year &&
-    date.getUTCMonth() === month - 1 &&
-    date.getUTCDate() === day
-  );
+  const date = new Date(`${value}T00:00:00Z`);
+  return !value.startsWith('0000-') && !Number.isNaN(date.getTime())
+    && date.toISOString().slice(0, 10) === value;
 }
 
 export function toUkYearMonth(dateInput: string): string {
@@ -27,11 +21,10 @@ export function toUkYearMonth(dateInput: string): string {
     if (!isValidCalendarDate(dateInput)) {
       throw new Error('Invalid transaction date.');
     }
+    return dateInput.slice(0, 7);
   }
 
-  const date = /^\d{4}-\d{2}-\d{2}$/.test(dateInput)
-    ? new Date(`${dateInput}T12:00:00Z`)
-    : new Date(dateInput);
+  const date = new Date(dateInput);
 
   if (Number.isNaN(date.getTime())) {
     throw new Error('Invalid transaction date.');

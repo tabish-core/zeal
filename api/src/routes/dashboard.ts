@@ -2,11 +2,14 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 
 import {
+  allocateByWeight,
   BUCKET_ORDER,
   calculateBucketAmounts,
   DEFAULT_PERCENTAGES,
   type BucketKey,
 } from '../lib/budgetCalc.js';
+import { readPence, toSafePence } from '../lib/pence.js';
+import { readFinancialRows } from '../lib/readFinancialRows.js';
 import { fail, ok } from '../lib/response.js';
 import { logDbError } from '../lib/dbLog.js';
 import { getUserSupabase } from '../lib/supabase.js';
@@ -54,10 +57,12 @@ dashboardRouter.get('/', async (c) => {
   const supabase = getUserSupabase(c.get('authUser').accessToken);
 
   const [budgetResult, householdResult] = await Promise.all([
-    supabase
+    readFinancialRows((from, to) => supabase
       .from('budgets')
       .select('id, owner_user_id, household_id, month')
-      .eq('month', month),
+      .eq('month', month)
+      .order('id')
+      .range(from, to)),
     supabase
       .from('households')
       .select('id, name, household_members!inner(user_id, role)')
@@ -75,46 +80,39 @@ dashboardRouter.get('/', async (c) => {
   const budgets = budgetResult.data ?? [];
   const userId = c.get('authUser').id;
   const householdIds = new Set(budgets.flatMap((budget) => budget.household_id ? [budget.household_id] : []));
-  const transactionRows: DashboardTransactionRow[] = [];
-  const pageSize = 1000;
-  for (let offset = 0; ; offset += pageSize) {
-    const page = await supabase
-      .from('transactions')
-      .select('id, description, amount_pence, bucket, transaction_date, month, owner_user_id, household_id, created_at')
-      .eq('month', month)
-      .order('transaction_date', { ascending: false })
-      .order('created_at', { ascending: false })
-      .range(offset, offset + pageSize - 1);
-    if (page.error) {
-      logDbError('transactions', page.error);
-      return fail(c, 500, 'DB_ERROR', 'Could not load dashboard spending.');
-    }
-    const rows = (page.data ?? []) as DashboardTransactionRow[];
-    transactionRows.push(...rows);
-    if (rows.length < pageSize) break;
+  const transactionResult = await readFinancialRows((from, to) => supabase
+    .from('transactions')
+    .select('id, description, amount_pence, bucket, transaction_date, month, owner_user_id, household_id, created_at')
+    .eq('month', month)
+    .order('transaction_date', { ascending: false })
+    .order('created_at', { ascending: false })
+    .order('id')
+    .range(from, to));
+  if (transactionResult.error) {
+    logDbError('transactions', transactionResult.error);
+    return fail(c, 500, 'DB_ERROR', 'Could not load dashboard spending.');
   }
+  const transactionRows = transactionResult.data as DashboardTransactionRow[];
 
   const scopedTransactions = transactionRows.filter((transaction) =>
     transaction.household_id
       ? householdIds.has(transaction.household_id)
       : transaction.owner_user_id === userId,
   );
-  const budgetIds = budgets.map((budget) => budget.id);
-  const [incomeResult, bucketResult] = budgetIds.length > 0
-    ? await Promise.all([
-      supabase
-        .from('budget_income_entries')
-        .select('budget_id, amount_pence')
-        .in('budget_id', budgetIds),
-      supabase
-        .from('budget_buckets')
-        .select('budget_id, bucket, percentage')
-        .in('budget_id', budgetIds),
-    ])
-    : [
-      { data: [], error: null },
-      { data: [], error: null },
-    ];
+  const [incomeResult, bucketResult] = await Promise.all([
+    readFinancialRows((from, to) => supabase
+      .from('budget_income_entries')
+      .select('budget_id, amount_pence, budgets!inner(month)')
+      .eq('budgets.month', month)
+      .order('id')
+      .range(from, to)),
+    readFinancialRows((from, to) => supabase
+      .from('budget_buckets')
+      .select('budget_id, bucket, percentage, budgets!inner(month)')
+      .eq('budgets.month', month)
+      .order('id')
+      .range(from, to)),
+  ]);
 
   if (incomeResult.error) {
     logDbError('budget_income_entries', incomeResult.error);
@@ -125,11 +123,11 @@ dashboardRouter.get('/', async (c) => {
     return fail(c, 500, 'DB_ERROR', 'Could not load budget allocations.');
   }
 
-  const incomeByBudget = new Map<string, number>();
+  const incomeByBudget = new Map<string, bigint>();
   for (const row of incomeResult.data ?? []) {
     incomeByBudget.set(
       row.budget_id,
-      (incomeByBudget.get(row.budget_id) ?? 0) + Number(row.amount_pence),
+      (incomeByBudget.get(row.budget_id) ?? 0n) + readPence(row.amount_pence),
     );
   }
 
@@ -139,49 +137,40 @@ dashboardRouter.get('/', async (c) => {
   }
   for (const row of bucketResult.data ?? []) {
     if ((BUCKET_ORDER as readonly string[]).includes(row.bucket)) {
-      percentagesByBudget.get(row.budget_id)![row.bucket as BucketKey] = row.percentage;
+      const percentages = percentagesByBudget.get(row.budget_id);
+      if (percentages) percentages[row.bucket as BucketKey] = row.percentage;
     }
   }
 
-  let totalSpentPence = 0;
-  const aggregateSpent: Record<BucketKey, number> = {
-    needs: 0,
-    wants: 0,
-    savings: 0,
-    debt: 0,
-  };
+  let totalSpentPence = 0n;
+  const aggregateSpent: Record<BucketKey, bigint> = { needs: 0n, wants: 0n, savings: 0n, debt: 0n };
   for (const transaction of scopedTransactions) {
-    const amount = Number(transaction.amount_pence);
+    const amount = readPence(transaction.amount_pence);
     totalSpentPence += amount;
     if (!transaction.bucket || !(BUCKET_ORDER as readonly string[]).includes(transaction.bucket)) continue;
     aggregateSpent[transaction.bucket as BucketKey] += amount;
   }
 
-  let totalIncomePence = 0;
-  const aggregatePercentages: Record<BucketKey, number> = { ...DEFAULT_PERCENTAGES };
-  let aggregateAllocatedPence: Record<BucketKey, number> = {
-    needs: 0,
-    wants: 0,
-    savings: 0,
-    debt: 0,
-  };
+  let totalIncomePence = 0n;
+  const aggregateAllocated: Record<BucketKey, bigint> = { needs: 0n, wants: 0n, savings: 0n, debt: 0n };
 
   for (const budget of budgets) {
-    const income = incomeByBudget.get(budget.id) ?? 0;
+    const income = incomeByBudget.get(budget.id) ?? 0n;
     totalIncomePence += income;
     const percentages = percentagesByBudget.get(budget.id) ?? { ...DEFAULT_PERCENTAGES };
-    const allocation = calculateBucketAmounts(income, percentages);
+    const allocation = calculateBucketAmounts(toSafePence(income), percentages);
     for (const bucket of BUCKET_ORDER) {
-      aggregateAllocatedPence[bucket] += allocation[bucket];
+      aggregateAllocated[bucket] += BigInt(allocation[bucket]);
     }
   }
 
-  if (budgets.length > 0) {
-    aggregatePercentages.needs = Math.round((aggregateAllocatedPence.needs * 100) / (totalIncomePence || 1));
-    aggregatePercentages.wants = Math.round((aggregateAllocatedPence.wants * 100) / (totalIncomePence || 1));
-    aggregatePercentages.savings = Math.round((aggregateAllocatedPence.savings * 100) / (totalIncomePence || 1));
-    aggregatePercentages.debt = 100 - aggregatePercentages.needs - aggregatePercentages.wants - aggregatePercentages.savings;
-  }
+  const aggregateAllocatedPence = {
+    needs: toSafePence(aggregateAllocated.needs),
+    wants: toSafePence(aggregateAllocated.wants),
+    savings: toSafePence(aggregateAllocated.savings),
+    debt: toSafePence(aggregateAllocated.debt),
+  };
+  const aggregatePercentages = allocateByWeight(100, aggregateAllocatedPence, totalIncomePence);
 
   const households = (householdResult.data ?? [])
     .flatMap((household) =>
@@ -197,25 +186,25 @@ dashboardRouter.get('/', async (c) => {
   return ok(c, {
     month,
     overview: {
-      totalIncomePence,
-      totalSpendingPence: totalSpentPence,
-      remainingBudgetPence: totalIncomePence - totalSpentPence,
+      totalIncomePence: toSafePence(totalIncomePence),
+      totalSpendingPence: toSafePence(totalSpentPence),
+      remainingBudgetPence: toSafePence(totalIncomePence - totalSpentPence),
     },
     budgetBreakdown: BUCKET_ORDER.map((bucket) => ({
       bucket,
       allocatedPercentage: aggregatePercentages[bucket],
       allocatedPence: aggregateAllocatedPence[bucket],
-      spentPence: aggregateSpent[bucket],
-      remainingPence: aggregateAllocatedPence[bucket] - aggregateSpent[bucket],
+      spentPence: toSafePence(aggregateSpent[bucket]),
+      remainingPence: toSafePence(aggregateAllocated[bucket] - aggregateSpent[bucket]),
     })),
     recentTransactions: scopedTransactions
       .slice(0, 5)
       .map((transaction) => ({
-      id: transaction.id,
-      description: transaction.description,
-      amountPence: Number(transaction.amount_pence),
-      category: transaction.bucket,
-      date: transaction.transaction_date,
+        id: transaction.id,
+        description: transaction.description,
+        amountPence: toSafePence(readPence(transaction.amount_pence)),
+        category: transaction.bucket,
+        date: transaction.transaction_date,
       })),
     households,
   });

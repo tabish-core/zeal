@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 
 import { presentGoal, type ContributionRow, type GoalRow } from '../lib/goalPresenter.js';
+import { readFinancialRows } from '../lib/readFinancialRows.js';
 import { fail, ok } from '../lib/response.js';
 import { logDbError } from '../lib/dbLog.js';
 import { getUserSupabase } from '../lib/supabase.js';
@@ -28,10 +29,12 @@ goalsRouter.use('*', requireAuth);
 
 goalsRouter.get('/', async (c) => {
   const supabase = getUserSupabase(c.get('authUser').accessToken);
-  const { data: goals, error } = await supabase
+  const { data: goals, error } = await readFinancialRows((from, to) => supabase
     .from('goals')
     .select('id, name, target_amount_pence, target_date, created_at, updated_at')
-    .order('target_date', { ascending: true });
+    .order('target_date')
+    .order('id')
+    .range(from, to));
   if (error) {
     logDbError('goals', error);
     return fail(c, 500, 'DB_ERROR', 'Could not load goals.');
@@ -39,11 +42,11 @@ goalsRouter.get('/', async (c) => {
 
   const rows = (goals ?? []) as GoalRow[];
   if (rows.length === 0) return ok(c, []);
-  const goalIds = rows.map((goal) => goal.id);
-  const { data: contributions, error: contributionsError } = await supabase
+  const { data: contributions, error: contributionsError } = await readFinancialRows((from, to) => supabase
     .from('goal_contributions')
     .select('id, goal_id, amount_pence, created_at')
-    .in('goal_id', goalIds);
+    .order('id')
+    .range(from, to));
   if (contributionsError) {
     logDbError('goal_contributions', contributionsError);
     return fail(c, 500, 'DB_ERROR', 'Could not load goal progress.');
@@ -88,8 +91,12 @@ goalsRouter.get('/:goalId', async (c) => {
   const [goalResult, contributionResult] = await Promise.all([
     supabase.from('goals').select('id, name, target_amount_pence, target_date, created_at, updated_at')
       .eq('id', goalId.data).maybeSingle(),
-    supabase.from('goal_contributions').select('id, amount_pence, created_at')
-      .eq('goal_id', goalId.data).order('created_at', { ascending: false }),
+    readFinancialRows((from, to) => supabase.from('goal_contributions')
+      .select('id, amount_pence, created_at')
+      .eq('goal_id', goalId.data)
+      .order('created_at', { ascending: false })
+      .order('id')
+      .range(from, to)),
   ]);
   if (goalResult.error) {
     logDbError('goals', goalResult.error);
@@ -130,8 +137,9 @@ goalsRouter.patch('/:goalId', async (c) => {
     return fail(c, 500, 'DB_ERROR', 'Could not update goal.');
   }
   if (!data) return fail(c, 404, 'NOT_FOUND', 'Goal not found.');
-  const { data: contributions, error: contributionError } = await supabase
-    .from('goal_contributions').select('id, amount_pence, created_at').eq('goal_id', goalId.data);
+  const { data: contributions, error: contributionError } = await readFinancialRows((from, to) => supabase
+    .from('goal_contributions').select('id, amount_pence, created_at')
+    .eq('goal_id', goalId.data).order('id').range(from, to));
   if (contributionError) {
     logDbError('goal_contributions', contributionError);
     return fail(c, 500, 'DB_ERROR', 'Could not load goal progress.');
@@ -168,6 +176,7 @@ goalsRouter.post('/:goalId/contributions', async (c) => {
   if (error) {
     logDbError('goal_contributions', error);
     if (error.code === '23503' || error.code === '42501') return fail(c, 404, 'NOT_FOUND', 'Goal not found.');
+    if (error.code === 'PZ001') return fail(c, 400, 'AMOUNT_TOO_LARGE', 'Total savings exceed the supported amount.');
     return fail(c, 500, 'DB_ERROR', 'Could not record contribution.');
   }
   if (!data) return fail(c, 404, 'NOT_FOUND', 'Goal not found.');

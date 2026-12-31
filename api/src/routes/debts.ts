@@ -4,6 +4,8 @@ import { z } from 'zod';
 import { calculateDebtProgress } from '../lib/debtProgress.js';
 import { isValidCalendarDate } from '../lib/date.js';
 import { logDbError } from '../lib/dbLog.js';
+import { readFinancialRows } from '../lib/readFinancialRows.js';
+import { readPence, toSafePence } from '../lib/pence.js';
 import { fail, ok } from '../lib/response.js';
 import { getUserSupabase, type DbClient } from '../lib/supabase.js';
 import { requireAuth, type AuthEnv } from '../middleware/auth.js';
@@ -54,30 +56,26 @@ async function loadRepaymentTotals(
   debtIds: readonly string[],
 ): Promise<Map<string, bigint> | null> {
   const totals = new Map<string, bigint>();
-  const pageSize = 1000;
-  for (let offset = 0; ; offset += pageSize) {
-    const { data, error } = await supabase
-      .from('debt_repayments')
-      .select('debt_id, amount_pence')
-      .in('debt_id', debtIds)
-      .order('id', { ascending: true })
-      .range(offset, offset + pageSize - 1);
-    if (error) {
-      logDbError('debt_repayments', error);
-      return null;
-    }
-    const rows = data ?? [];
-    for (const row of rows) {
-      totals.set(row.debt_id, (totals.get(row.debt_id) ?? 0n) + BigInt(String(row.amount_pence)));
-    }
-    if (rows.length < pageSize) return totals;
+  const { data: rows, error } = await readFinancialRows((from, to) => supabase
+    .from('debt_repayments')
+    .select('debt_id, amount_pence')
+    .in('debt_id', debtIds)
+    .order('id')
+    .range(from, to));
+  if (error) {
+    logDbError('debt_repayments', error);
+    return null;
   }
+  for (const row of rows) {
+    totals.set(row.debt_id, (totals.get(row.debt_id) ?? 0n) + readPence(row.amount_pence));
+  }
+  return totals;
 }
 
 async function loadTotalOutstanding(supabase: DbClient): Promise<number | null> {
   const pageSize = 500;
   let total = 0n;
-  for (let offset = 0; ; offset += pageSize) {
+  for (let offset = 0; ;) {
     const { data, error } = await supabase.from('debts')
       .select('id, original_amount_pence')
       .order('id', { ascending: true })
@@ -98,9 +96,10 @@ async function loadTotalOutstanding(supabase: DbClient): Promise<number | null> 
         total += BigInt(progress.outstandingPence);
       }
     }
-    if (rows.length < pageSize) {
+    if (rows.length === 0) {
       return total <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(total) : null;
     }
+    offset += rows.length;
   }
 }
 
@@ -110,7 +109,7 @@ function presentDebt(debt: DebtRow, repaymentsPence: bigint) {
     id: debt.id,
     name: debt.name,
     originalAmountPence: progress.originalAmountPence,
-    repaidAmountPence: progress.totalRepaidPence,
+    repaidAmountPence: toSafePence(repaymentsPence),
     outstandingBalancePence: progress.outstandingPence,
     percentageRepaid: progress.percentageRepaid,
     dueDate: debt.due_date,
@@ -143,7 +142,7 @@ debtsRouter.get('/', async (c) => {
   const supabase = getUserSupabase(c.get('authUser').accessToken);
   const { data, error, count } = await supabase.from('debts')
     .select('id, name, original_amount_pence, due_date, notes, created_at, updated_at', { count: 'exact' })
-    .order('created_at', { ascending: false }).range(offset, offset + limit - 1);
+    .order('created_at', { ascending: false }).order('id').range(offset, offset + limit - 1);
   if (error) {
     logDbError('debts', error);
     return fail(c, 500, 'DB_ERROR', 'Could not load debts.');
@@ -193,7 +192,7 @@ debtsRouter.get('/:debtId/repayments', async (c) => {
   const { data, error, count } = await supabase.from('debt_repayments')
     .select('id, amount_pence, repayment_date, description, created_at', { count: 'exact' })
     .eq('debt_id', debtId.data).order('repayment_date', { ascending: false })
-    .order('created_at', { ascending: false })
+    .order('created_at', { ascending: false }).order('id')
     .range(parsed.data.offset, parsed.data.offset + parsed.data.limit - 1);
   if (error) {
     logDbError('debt_repayments', error);
@@ -224,7 +223,7 @@ debtsRouter.get('/:debtId', async (c) => {
     supabase.from('debt_repayments')
       .select('id, amount_pence, repayment_date, description, created_at', { count: 'exact' })
       .eq('debt_id', debtId.data).order('repayment_date', { ascending: false })
-      .order('created_at', { ascending: false })
+      .order('created_at', { ascending: false }).order('id')
       .range(parsed.data.offset, parsed.data.offset + parsed.data.limit - 1),
     loadRepaymentTotals(supabase, [debtId.data]),
   ]);
@@ -264,6 +263,7 @@ debtsRouter.patch('/:debtId', async (c) => {
     .select('id, name, original_amount_pence, due_date, notes, created_at, updated_at').maybeSingle();
   if (error) {
     logDbError('debts', error);
+    if (error.code === 'PZ003') return fail(c, 409, 'DEBT_AMOUNT_BELOW_REPAYMENTS', 'Debt amount cannot be less than recorded repayments.');
     return fail(c, 500, 'DB_ERROR', 'Could not update debt.');
   }
   if (!data) return fail(c, 404, 'NOT_FOUND', 'Debt not found.');
@@ -301,6 +301,7 @@ debtsRouter.post('/:debtId/repayments', async (c) => {
   if (error) {
     logDbError('debt_repayments', error);
     if (error.code === '23503' || error.code === '42501') return fail(c, 404, 'NOT_FOUND', 'Debt not found.');
+    if (error.code === 'PZ003') return fail(c, 409, 'REPAYMENT_EXCEEDS_BALANCE', 'Repayment exceeds the outstanding balance.');
     return fail(c, 500, 'DB_ERROR', 'Could not record repayment.');
   }
   if (!data) return fail(c, 404, 'NOT_FOUND', 'Debt not found.');

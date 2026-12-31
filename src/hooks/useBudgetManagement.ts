@@ -1,5 +1,5 @@
 /* eslint-disable react-hooks/set-state-in-effect */
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Alert } from "react-native";
 
 import type {
@@ -7,6 +7,7 @@ import type {
   IncomeFormState,
   SubPotFormState,
 } from "@/components/BudgetManagementView";
+import { useDashboardBudgetQuery } from "@/hooks/useDashboardBudgetQuery";
 import { DEFAULT_BUDGET_PERCENTAGES } from "@/constants/budget";
 import {
   calculateSubPotSummary,
@@ -19,7 +20,6 @@ import {
   createSubPotRemote,
   deleteIncomeEntryRemote,
   deleteSubPotRemote,
-  readBudgetSnapshot,
   saveBudgetSplitRemote,
   updateIncomeEntryRemote,
   updateSubPotRemote,
@@ -39,7 +39,6 @@ import {
 import {
   addIncomeEntry,
   addSubPot,
-  hydrateBudget,
   removeIncomeEntry,
   removeSubPot,
   resetBudget,
@@ -78,6 +77,8 @@ function penceToInput(pence: Pence): string {
     : `${pounds}.${String(rem).padStart(2, "0")}`;
 }
 
+const emptyBudget = { incomeEntries: [], percentages: DEFAULT_BUDGET_PERCENTAGES, subPots: [] };
+
 let nextId = 1;
 const createId = (prefix: string) => `${prefix}-${Date.now()}-${nextId++}`;
 const createIncomeRequestId = () =>
@@ -91,13 +92,17 @@ const createIncomeRequestId = () =>
 export function useBudgetManagement() {
   const dispatch = useAppDispatch();
   const session = useAppSelector(selectFinancialSession);
-  const { incomeEntries, percentages, subPots, hydrated, recoveryError } =
-    useAppSelector((state) => state.budget);
-  const { apiBaseUrl, useMocks } = getPublicConfig();
+  const localBudget = useAppSelector((state) => state.budget);
+  const { hydrated, recoveryError } = localBudget;
+  const { useMocks } = getPublicConfig();
 
   const [month, setMonth] = useState(getCurrentUkMonth);
-  const [remoteLoading, setRemoteLoading] = useState(false);
-  const [remoteError, setRemoteError] = useState<string | null>(null);
+  const budgetQuery = useDashboardBudgetQuery(month, !useMocks);
+  const remoteBudget = budgetQuery.data;
+  const { incomeEntries, percentages, subPots } = useMocks ? localBudget : remoteBudget ?? emptyBudget;
+  const remoteLoading = !useMocks && budgetQuery.isLoading;
+  const remoteError = useMocks ? null : budgetQuery.error?.message ?? null;
+  const { refetch: loadRemote } = budgetQuery;
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
 
@@ -107,67 +112,29 @@ export function useBudgetManagement() {
     Record<BudgetBucket, string>
   >(() => toInputStrings(percentages));
   const [subPotForm, setSubPotForm] = useState<SubPotFormState | null>(null);
-  const loadController = useRef<AbortController | null>(null);
-
-  const loadRemote = useCallback(
-    async (targetMonth: string) => {
-      if (!isFinancialSessionCurrent(session)) return;
-      if (useMocks) {
-        setRemoteLoading(false);
-        setRemoteError(null);
-        return;
-      }
-      if (!apiBaseUrl) {
-        setRemoteLoading(false);
-        setRemoteError("API base URL is not configured.");
-        return;
-      }
-      loadController.current?.abort();
-      const controller = new AbortController();
-      loadController.current = controller;
-      const canApply = () => !controller.signal.aborted && isFinancialSessionCurrent(session);
-      setRemoteLoading(true);
-      setRemoteError(null);
-      try {
-        const snapshot = await readBudgetSnapshot(targetMonth as YearMonth, session, controller.signal);
-        if (!canApply()) return;
-        dispatch(
-          hydrateBudget({
-            version: 1,
-            incomeEntries: [...snapshot.incomeEntries],
-            percentages: snapshot.percentages,
-            subPots: [...snapshot.subPots],
-          }),
-        );
-      } catch (error) {
-        if (!canApply()) return;
-        setRemoteError(
-          error instanceof Error ? error.message : "Could not load budget.",
-        );
-      } finally {
-        if (canApply()) setRemoteLoading(false);
-      }
-    },
-    [apiBaseUrl, dispatch, session, useMocks],
-  );
-
-  useEffect(() => {
-    void loadRemote(month);
-    return () => loadController.current?.abort();
-  }, [loadRemote, month]);
-
   useEffect(() => {
     setPercentageInputs(toInputStrings(percentages));
   }, [percentages]);
 
   const { total: totalIncome, exceedsMax: incomeExceedsMax } = useMemo(
-    () => calculateTotalIncome(incomeEntries),
-    [incomeEntries],
+    () => remoteBudget
+      ? { total: remoteBudget.totalIncomePence as Pence, exceedsMax: false }
+      : calculateTotalIncome(incomeEntries),
+    [incomeEntries, remoteBudget],
   );
 
   const splitResult = useMemo(
-    () => resolveBudgetSplit(totalIncome, percentages),
-    [totalIncome, percentages],
+    () => {
+      if (!remoteBudget) return resolveBudgetSplit(totalIncome, percentages);
+      return {
+        totalIncome,
+        buckets: Object.fromEntries(remoteBudget.bucketSummaries.map((bucket) => [
+          bucket.bucket,
+          { bucket: bucket.bucket, percentage: percentages[bucket.bucket], amount: bucket.plannedPence as Pence },
+        ])) as ReturnType<typeof resolveBudgetSplit>['buckets'],
+      };
+    },
+    [totalIncome, percentages, remoteBudget],
   );
 
   const percentageValidation = useMemo(
@@ -244,6 +211,15 @@ export function useBudgetManagement() {
       return;
     }
 
+    if (useMocks) {
+      const otherEntries = incomeEntries.filter((entry) => entry.id !== incomeForm.editingId);
+      const { total, exceedsMax } = calculateTotalIncome(otherEntries);
+      if (exceedsMax || BigInt(total) + BigInt(pence) > BigInt(Number.MAX_SAFE_INTEGER)) {
+        setIncomeForm({ ...incomeForm, error: "Total income exceeds the supported amount." });
+        return;
+      }
+    }
+
     setSaving(true);
     setSaveError(null);
     const requestId = incomeForm.requestId ?? createIncomeRequestId();
@@ -255,7 +231,7 @@ export function useBudgetManagement() {
         const token = await getAccessToken(session);
         assertFinancialSession(session);
         if (incomeForm.editingId) {
-          const updated = await updateIncomeEntryRemote(
+          await updateIncomeEntryRemote(
             month as YearMonth,
             incomeForm.editingId,
             {
@@ -266,9 +242,8 @@ export function useBudgetManagement() {
             token,
           );
           assertFinancialSession(session);
-          dispatch(updateIncomeEntry(updated));
         } else {
-          const created = await createIncomeEntryRemote(
+          await createIncomeEntryRemote(
             month as YearMonth,
             {
               id: requestId,
@@ -279,8 +254,8 @@ export function useBudgetManagement() {
             token,
           );
           assertFinancialSession(session);
-          dispatch(addIncomeEntry(created));
         }
+        await loadRemote();
       } else {
         if (incomeForm.editingId) {
           dispatch(
@@ -333,9 +308,11 @@ export function useBudgetManagement() {
                 const token = await getAccessToken(session);
                 assertFinancialSession(session);
                 await deleteIncomeEntryRemote(month as YearMonth, entry.id, token);
+                assertFinancialSession(session);
+                await loadRemote();
+              } else {
+                dispatch(removeIncomeEntry(entry.id));
               }
-              assertFinancialSession(session);
-              dispatch(removeIncomeEntry(entry.id));
             } catch (err) {
               if (!isFinancialSessionCurrent(session)) return;
               setSaveError(
@@ -369,9 +346,11 @@ export function useBudgetManagement() {
           percentageValidation.parsed,
           token,
         );
+        assertFinancialSession(session);
+        await loadRemote();
+      } else {
+        dispatch(setPercentages(percentageValidation.parsed));
       }
-      assertFinancialSession(session);
-      dispatch(setPercentages(percentageValidation.parsed));
       setIsEditingSplit(false);
     } catch (err) {
       if (!isFinancialSessionCurrent(session)) return;
@@ -412,6 +391,15 @@ export function useBudgetManagement() {
       return;
     }
 
+    if (useMocks) {
+      const otherPots = subPotsByBucket[subPotForm.bucket].filter((pot) => pot.id !== subPotForm.editingId);
+      const otherTotal = calculateSubPotSummary(0 as Pence, otherPots).allocated;
+      if (BigInt(otherTotal) + BigInt(pence) > BigInt(Number.MAX_SAFE_INTEGER)) {
+        setSubPotForm({ ...subPotForm, error: "Sub-pot allocations exceed the supported amount." });
+        return;
+      }
+    }
+
     setSaving(true);
     setSaveError(null);
     try {
@@ -419,7 +407,7 @@ export function useBudgetManagement() {
         const token = await getAccessToken(session);
         assertFinancialSession(session);
         if (subPotForm.editingId) {
-          const updated = await updateSubPotRemote(
+          await updateSubPotRemote(
             month as YearMonth,
             subPotForm.editingId,
             {
@@ -430,15 +418,8 @@ export function useBudgetManagement() {
             token,
           );
           assertFinancialSession(session);
-          dispatch(
-            updateSubPot({
-              id: updated.id,
-              name: updated.name,
-              plannedAmount: updated.plannedAmount,
-            }),
-          );
         } else {
-          const created = await createSubPotRemote(
+          await createSubPotRemote(
             month as YearMonth,
             {
               bucket: subPotForm.bucket,
@@ -448,8 +429,8 @@ export function useBudgetManagement() {
             token,
           );
           assertFinancialSession(session);
-          dispatch(addSubPot(created));
         }
+        await loadRemote();
       } else {
         if (subPotForm.editingId) {
           dispatch(
@@ -505,9 +486,11 @@ export function useBudgetManagement() {
               const token = await getAccessToken(session);
               assertFinancialSession(session);
               await deleteSubPotRemote(month as YearMonth, pot.id, token);
+              assertFinancialSession(session);
+              await loadRemote();
+            } else {
+              dispatch(removeSubPot(pot.id));
             }
-            assertFinancialSession(session);
-            dispatch(removeSubPot(pot.id));
           } catch (err) {
             if (!isFinancialSessionCurrent(session)) return;
             setSaveError(
@@ -602,14 +585,14 @@ export function useBudgetManagement() {
   };
 
   return {
-    isLoading: !hydrated || remoteLoading,
-    recoveryError,
+    isLoading: useMocks ? !hydrated : remoteLoading,
+    recoveryError: useMocks ? recoveryError : null,
     remoteError,
     saveError,
     recoverBudget: () => {
       if (isFinancialSessionCurrent(session)) dispatch(resetBudget());
     },
-    retryBudget: () => void loadRemote(month),
+    retryBudget: () => void loadRemote(),
     viewProps,
   };
 }

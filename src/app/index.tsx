@@ -7,19 +7,25 @@ import { TransactionEntryModal } from '@/components/TransactionEntryModal';
 import { borderWidth, palette, radii, spacing, touchTarget, typography } from '@/constants/theme';
 import { useDashboardBudgetQuery } from '@/hooks/useDashboardBudgetQuery';
 import { formatGbp } from '@/services/moneyFormat';
-import { assertFinancialSession } from '@/services/session';
+import { useRefreshTransactionTotals } from '@/hooks/useRefreshTransactionTotals';
 import { createTransaction, writeTransaction, type CreateTransactionInput } from '@/services/transactionsApi';
 import { useTransactionsQuery } from '@/hooks/useTransactionsQuery';
-import { getCurrentUkMonth, shiftMonth, formatMonthLabel } from '@/services/date';
+import { calendarDateMonth, getCurrentUkMonth, shiftMonth, formatMonthLabel, todayUkDate } from '@/services/date';
 import { selectFinancialSession } from '@/store/authSlice';
 import { useAppSelector } from '@/store/hooks';
 
 export default function HomeScreen() {
   const session = useAppSelector(selectFinancialSession);
+  const refreshTransactionTotals = useRefreshTransactionTotals();
   const [month, setMonth] = useState(getCurrentUkMonth());
   const [modalVisible, setModalVisible] = useState(false);
 
+  const [transactionDate, setTransactionDate] = useState(todayUkDate);
+  const transactionMonth = calendarDateMonth(transactionDate);
   const budgetQuery = useDashboardBudgetQuery(month);
+  const transactionBudget = useDashboardBudgetQuery(
+    transactionMonth ?? '', modalVisible && transactionMonth !== null,
+  );
 
   const transactionsQuery = useTransactionsQuery({ month: month as any, limit: 5 });
 
@@ -28,9 +34,7 @@ export default function HomeScreen() {
 
   const handleCreate = async (input: CreateTransactionInput) => {
     await writeTransaction(session, (token) => createTransaction(input, token));
-    assertFinancialSession(session);
-    await Promise.all([budgetQuery.refetch(), transactionsQuery.refetch()]);
-    assertFinancialSession(session);
+    await refreshTransactionTotals();
   };
 
   return (
@@ -110,7 +114,7 @@ export default function HomeScreen() {
       <View style={styles.section}>
         <View style={styles.sectionHeader}>
           <Text style={styles.sectionTitle}>Recent transactions</Text>
-          <Pressable onPress={() => setModalVisible(true)} style={styles.linkButton}>
+          <Pressable onPress={() => { setTransactionDate(todayUkDate()); setModalVisible(true); }} style={styles.linkButton}>
             <Text style={styles.linkButtonText}>Add</Text>
           </Pressable>
         </View>
@@ -140,7 +144,9 @@ export default function HomeScreen() {
       <TransactionEntryModal
         visible={modalVisible}
         mode="create"
-        subPots={budget?.subPots ?? []}
+        dateInput={transactionDate}
+        onDateChange={setTransactionDate}
+        subPots={transactionBudget.data?.subPots ?? []}
         initial={null}
         onClose={() => setModalVisible(false)}
         onSubmit={handleCreate}

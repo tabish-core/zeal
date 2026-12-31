@@ -17,7 +17,8 @@ export function useTransactionsInfiniteQuery(filters: Omit<TransactionFilters, '
     queryFn: ({ pageParam, signal }) => runFinancialRequest(session, useMocks, (token) =>
       fetchTransactions({ ...filters, offset: pageParam }, token, signal), signal),
     getNextPageParam: (lastPage) => {
-      const nextOffset = lastPage.offset + lastPage.limit;
+      if (lastPage.items.length === 0) return undefined;
+      const nextOffset = lastPage.offset + lastPage.items.length;
       return nextOffset < lastPage.total ? nextOffset : undefined;
     },
   });
