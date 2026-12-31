@@ -1,6 +1,6 @@
 import { Pressable, StyleSheet, Text, View } from "react-native";
 
-import { BudgetManagementView } from "@/components/BudgetManagementView";
+import { BudgetManagementView } from "@/components/budget/BudgetManagementView";
 import { InfoCard, ScreenContainer } from "@/components/ScreenContainer";
 import {
   palette,

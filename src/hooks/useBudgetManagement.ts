@@ -6,7 +6,7 @@ import type {
   BudgetManagementViewProps,
   IncomeFormState,
   SubPotFormState,
-} from "@/components/BudgetManagementView";
+} from "@/components/budget/BudgetManagementView";
 import { useDashboardBudgetQuery } from "@/hooks/useDashboardBudgetQuery";
 import { DEFAULT_BUDGET_PERCENTAGES } from "@/constants/budget";
 import {
