@@ -32,6 +32,7 @@ async function getSubPotAccess(
   supabase: DbClient,
   userId: string,
   subPotId: string,
+  householdId: string | null,
 ): Promise<SubPotScope | null> {
   const { data: pot, error: potError } = await supabase
     .from('budget_sub_pots')
@@ -71,6 +72,8 @@ async function getSubPotAccess(
   }
 
   if (!budget) return null;
+
+  if (householdId !== null && budget.household_id !== householdId) return null;
 
   if (budget.owner_user_id !== userId) {
     if (!budget.household_id) return null;
@@ -208,7 +211,7 @@ transactionsRouter.post('/', async (c) => {
     let access: SubPotScope | null;
 
     try {
-      access = await getSubPotAccess(supabase, userId, parsed.data.subPotId);
+      access = await getSubPotAccess(supabase, userId, parsed.data.subPotId, null);
     } catch {
       return fail(
         c,
@@ -325,7 +328,7 @@ transactionsRouter.patch('/:id', async (c) => {
   if (touchesAssociation) {
     const { data: existing, error: existingError } = await supabase
       .from('transactions')
-      .select('month, bucket, sub_pot_id')
+      .select('month, bucket, sub_pot_id, household_id')
       .eq('id', id)
       .eq('owner_user_id', userId)
       .maybeSingle();
@@ -354,7 +357,7 @@ transactionsRouter.patch('/:id', async (c) => {
       let access: SubPotScope | null;
 
       try {
-        access = await getSubPotAccess(supabase, userId, targetSubPotId);
+        access = await getSubPotAccess(supabase, userId, targetSubPotId, existing.household_id);
       } catch {
         return fail(
           c,

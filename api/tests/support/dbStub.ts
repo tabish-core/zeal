@@ -8,6 +8,7 @@
 
 export interface DbStubTableConfig {
   readonly rows: ReadonlyArray<Record<string, unknown>>;
+  readonly matchEqualityFilters?: boolean;
   /** Overrides the count returned for count-exact selects on this table. */
   readonly count?: number | null;
   /** Non-null error simulates a database failure for this table. */
@@ -24,6 +25,7 @@ export interface RecordedFromCall {
   readonly eqs: ReadonlyArray<readonly [string, unknown]>;
   op: 'select' | 'insert' | 'update' | 'delete' | 'upsert';
   payload: unknown;
+  ignoreDuplicates?: boolean;
   terminal: 'none' | 'single' | 'maybe';
 }
 
@@ -49,7 +51,7 @@ interface DbChain {
   in: (column: string, values: readonly unknown[]) => DbChain;
   insert: (payload: unknown) => DbChain;
   update: (payload: unknown) => DbChain;
-  upsert: (payload: unknown) => DbChain;
+  upsert: (payload: unknown, options?: { ignoreDuplicates?: boolean }) => DbChain;
   delete: () => DbChain;
   maybeSingle: () => DbChain;
   single: () => DbChain;
@@ -68,12 +70,18 @@ export function createDbStub(config: DbStubConfig = {}): DbStub {
 
   const resolveResult = (call: RecordedFromCall) => {
     const tableConfig = tables[call.table];
-    const rows = (tableConfig?.rows ?? []) as ReadonlyArray<Record<string, unknown>>;
+    const fixtures = tableConfig?.rows ?? [];
+    const rows = tableConfig?.matchEqualityFilters
+      ? fixtures.filter((row) => call.eqs.every(([column, value]) => row[column] === value))
+      : fixtures;
     const error = tableConfig?.error ?? null;
 
     if (call.op === 'insert' || call.op === 'upsert') {
       if (call.terminal === 'single' || call.terminal === 'maybe') {
         const payload = (call.payload ?? {}) as Record<string, unknown>;
+        if (call.ignoreDuplicates && fixtures.some((row) => row.id === payload.id)) {
+          return { data: null, error };
+        }
         return {
           data: { id: payload.id ?? generatedId(), ...payload },
           error,
@@ -156,7 +164,10 @@ export function createDbStub(config: DbStubConfig = {}): DbStub {
         in: recordEq,
         insert: setOpPayload('insert'),
         update: setOpPayload('update'),
-        upsert: setOpPayload('upsert'),
+        upsert: (payload, options) => {
+          call.ignoreDuplicates = options?.ignoreDuplicates;
+          return setOpPayload('upsert')(payload);
+        },
         delete: setOp('delete'),
         maybeSingle: () => {
           call.terminal = 'maybe';

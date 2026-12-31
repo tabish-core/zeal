@@ -331,7 +331,6 @@ budgetsRouter.post('/:month/income', async (c) => {
     return fail(c, 400, 'INVALID_INCOME', 'Provide a label, type, and positive amount in pence.');
   }
 
-  const userId = c.get('authUser').id;
   const supabase = getUserSupabase(c.get('authUser').accessToken);
   let budgetId: string;
   try {
@@ -340,17 +339,32 @@ budgetsRouter.post('/:month/income', async (c) => {
     return fail(c, 500, 'DB_ERROR', 'Could not create or load the monthly budget.');
   }
 
-  const row = {
-    ...(parsedBody.data.id ? { id: parsedBody.data.id } : {}),
-    budget_id: budgetId,
+  const id = parsedBody.data.id;
+  const values = {
     label: parsedBody.data.label,
     type: parsedBody.data.type,
     amount_pence: parsedBody.data.amountPence,
   };
-  const query = parsedBody.data.id
-    ? supabase.from('budget_income_entries').upsert(row, { onConflict: 'id' })
+  const row = { budget_id: budgetId, ...values };
+  const query = id
+    ? supabase.from('budget_income_entries').upsert(
+      { id, ...row },
+      { onConflict: 'id', ignoreDuplicates: true },
+    )
     : supabase.from('budget_income_entries').insert(row);
-  const { data, error } = await query.select('id, label, type, amount_pence').single();
+  const columns = 'id, label, type, amount_pence';
+  let { data, error } = await query.select(columns).maybeSingle();
+
+  if (id && !data && !error) {
+    // A client-supplied ID is reusable only within this monthly private budget.
+    ({ data, error } = await supabase
+      .from('budget_income_entries')
+      .update(values)
+      .eq('id', id)
+      .eq('budget_id', budgetId)
+      .select(columns)
+      .maybeSingle());
+  }
 
   if (error) {
     logDbError('budget_income_entries', error);

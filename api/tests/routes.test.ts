@@ -43,6 +43,8 @@ const TX_ID = '33333333-3333-4333-8333-333333333333';
 const INCOME_ID = '55555555-5555-4555-8555-555555555555';
 const SUB_POT_ID = '66666666-6666-4666-8666-666666666666';
 const FOREIGN_SUB_POT_ID = '44444444-4444-4444-8444-444444444444';
+const HOUSEHOLD_ID = '77777777-7777-4777-8777-777777777777';
+const OTHER_HOUSEHOLD_ID = '88888888-8888-4888-8888-888888888888';
 
 let db: DbStub;
 
@@ -194,6 +196,38 @@ describe('user isolation', () => {
 });
 
 describe('sub-pot association authorization', () => {
+  it.each([
+    { transactionHousehold: HOUSEHOLD_ID, potHousehold: HOUSEHOLD_ID, status: 200 },
+    { transactionHousehold: HOUSEHOLD_ID, potHousehold: OTHER_HOUSEHOLD_ID, status: 403 },
+    { transactionHousehold: null, potHousehold: HOUSEHOLD_ID, status: 200 },
+  ])('scopes a transaction update to compatible household sub-pots (%j)', async ({
+    transactionHousehold,
+    potHousehold,
+    status,
+  }) => {
+    db = createDbStub({
+      tables: {
+        transactions: {
+          rows: [{ id: TX_ID, household_id: transactionHousehold, month: '2025-06', bucket: 'needs' }],
+        },
+        budget_sub_pots: { rows: [{ id: SUB_POT_ID, bucket_id: 'bucket-1' }] },
+        budget_buckets: { rows: [{ id: 'bucket-1', budget_id: 'bud-1', bucket: 'needs' }] },
+        budgets: { rows: [{ id: 'bud-1', owner_user_id: null, household_id: potHousehold, month: '2025-06' }] },
+        household_members: { rows: [{ household_id: potHousehold, user_id: USER_A_ID }] },
+      },
+    });
+    harness.userClient = db.client;
+
+    const response = await call(`/v1/transactions/${TX_ID}`, {
+      method: 'PATCH',
+      body: { subPotId: SUB_POT_ID },
+    });
+
+    expect(response.status).toBe(status);
+    const writes = db.callsFor('transactions').filter((callRecord) => callRecord.op === 'update');
+    expect(writes).toHaveLength(status === 200 ? 1 : 0);
+  });
+
   it('rejects transaction creation with an unknown sub-pot id', async () => {
     const response = await call('/v1/transactions', {
       method: 'POST',
@@ -220,6 +254,7 @@ describe('sub-pot association authorization', () => {
             {
               id: TX_ID,
               owner_user_id: USER_A_ID,
+              household_id: null,
               month: '2025-06',
               bucket: 'needs',
               sub_pot_id: null,
@@ -328,28 +363,61 @@ describe('budget income and sub-pot routes', () => {
   });
 
   it('reuses a supplied income ID for retries', async () => {
+    const budgets = { rows: [{ id: 'bud-1', month: '2025-06' }] };
+    const payload = { id: INCOME_ID, label: 'Salary', type: 'salary', amountPence: 250000 };
+    db = createDbStub({ tables: { budgets } });
+    harness.userClient = db.client;
+
+    const first = await call('/v1/budgets/2025-06/income', { method: 'POST', body: payload });
+
+    expect(first.status).toBe(201);
+    expect((first.body.data as Record<string, unknown>).id).toBe(INCOME_ID);
+    expect(db.callsFor('budget_income_entries')).toHaveLength(1);
+
     db = createDbStub({
       tables: {
-        budgets: { rows: [{ id: 'bud-1', month: '2025-06' }] },
+        budgets,
         budget_income_entries: {
-          rows: [{ id: INCOME_ID, label: 'Salary', type: 'salary', amount_pence: 250000 }],
+          matchEqualityFilters: true,
+          rows: [{ id: INCOME_ID, budget_id: 'bud-1', label: 'Salary', type: 'salary', amount_pence: 250000 }],
         },
       },
     });
     harness.userClient = db.client;
 
-    const payload = { id: INCOME_ID, label: 'Salary', type: 'salary', amountPence: 250000 };
-    const first = await call('/v1/budgets/2025-06/income', { method: 'POST', body: payload });
     const retry = await call('/v1/budgets/2025-06/income', { method: 'POST', body: payload });
 
-    expect(first.status).toBe(201);
     expect(retry.status).toBe(201);
-    expect((first.body.data as Record<string, unknown>).id).toBe(INCOME_ID);
     expect((retry.body.data as Record<string, unknown>).id).toBe(INCOME_ID);
-    const writes = db.callsFor('budget_income_entries').filter((callRecord) => callRecord.op === 'upsert');
-    expect(writes).toHaveLength(2);
-    expect((writes[0].payload as Record<string, unknown>).id).toBe(INCOME_ID);
-    expect((writes[1].payload as Record<string, unknown>).id).toBe(INCOME_ID);
+    const [insert, update] = db.callsFor('budget_income_entries');
+    expect(insert).toMatchObject({ op: 'upsert', ignoreDuplicates: true, payload: { id: INCOME_ID } });
+    expect(update.op).toBe('update');
+    expect(update.eqs).toEqual([['id', INCOME_ID], ['budget_id', 'bud-1']]);
+    expect(update.payload).not.toHaveProperty('budget_id');
+  });
+
+  it('keeps income IDs scoped to the same monthly private budget', async () => {
+    db = createDbStub({
+      tables: {
+        budgets: { rows: [{ id: 'bud-1', month: '2025-06' }] },
+        budget_income_entries: {
+          matchEqualityFilters: true,
+          rows: [{ id: INCOME_ID, budget_id: 'other-budget' }],
+        },
+      },
+    });
+    harness.userClient = db.client;
+
+    const response = await call('/v1/budgets/2025-06/income', {
+      method: 'POST',
+      body: { id: INCOME_ID, label: 'Salary', type: 'salary', amountPence: 250000 },
+    });
+
+    expect(response.status).toBe(500);
+    const [insert, update] = db.callsFor('budget_income_entries');
+    expect(insert.ignoreDuplicates).toBe(true);
+    expect(update.eqs).toEqual([['id', INCOME_ID], ['budget_id', 'bud-1']]);
+    expect(update.payload).not.toHaveProperty('budget_id');
   });
 
   it('updates and deletes income entries', async () => {
