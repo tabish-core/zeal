@@ -5,25 +5,18 @@ import { router } from 'expo-router';
 import { InfoCard, ScreenContainer } from '@/components/ScreenContainer';
 import { TransactionEntryModal } from '@/components/TransactionEntryModal';
 import { borderWidth, palette, radii, spacing, touchTarget, typography } from '@/constants/theme';
+import { useDashboardBudgetQuery } from '@/hooks/useDashboardBudgetQuery';
 import { formatGbp } from '@/services/moneyFormat';
 import { getAccessToken } from '@/services/session';
-import { fetchBudgetSnapshot } from '@/services/budgetApi';
 import { createTransaction } from '@/services/transactionsApi';
 import { useTransactionsQuery } from '@/hooks/useTransactionsQuery';
-import { useQuery } from '@tanstack/react-query';
 import { getCurrentUkMonth, shiftMonth, formatMonthLabel } from '@/services/date';
 
 export default function HomeScreen() {
   const [month, setMonth] = useState(getCurrentUkMonth());
   const [modalVisible, setModalVisible] = useState(false);
 
-  const budgetQuery = useQuery({
-    queryKey: ['dashboard-budget', month],
-    queryFn: async () => {
-      const token = await getAccessToken();
-      return fetchBudgetSnapshot(month as any, token);
-    },
-  });
+  const budgetQuery = useDashboardBudgetQuery(month);
 
   const transactionsQuery = useTransactionsQuery({ month: month as any, limit: 5 });
 
