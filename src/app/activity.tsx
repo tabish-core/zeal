@@ -8,7 +8,7 @@ import { borderWidth, palette, radii, spacing, touchTarget, typography } from '@
 import { BUCKET_ORDER } from '@/services/budgetService';
 import { getAccessToken } from '@/services/session';
 import { createTransaction, deleteTransaction, updateTransaction, type TransactionItem } from '@/services/transactionsApi';
-import { useTransactionsInfiniteQuery } from '@/hooks/useTransactionsQuery';
+import { useTransactionsInfiniteQuery } from '@/hooks/useTransactionsInfiniteQuery';
 import { formatGbp } from '@/services/moneyFormat';
 import { getCurrentUkMonth, shiftMonth, formatMonthLabel } from '@/services/date';
 
