@@ -36,6 +36,7 @@ export interface SubPotFormState {
 }
 
 export interface BudgetManagementViewProps {
+  saving: boolean;
   monthLabel?: string;
   onPreviousMonth?: () => void;
   onNextMonth?: () => void;
@@ -75,6 +76,7 @@ export interface BudgetManagementViewProps {
 
 export function BudgetManagementView({
   monthLabel,
+  saving,
   onPreviousMonth,
   onNextMonth,
   totalIncome,
@@ -128,7 +130,7 @@ export function BudgetManagementView({
       {/* 0. Month navigation */}
       {monthLabel ? (
         <View style={styles.monthRow}>
-          <Pressable
+          <Pressable accessibilityState={{ disabled: saving }} disabled={saving}
             onPress={onPreviousMonth}
             accessibilityRole="button"
             accessibilityLabel="Previous month"
@@ -137,7 +139,7 @@ export function BudgetManagementView({
             <Text style={styles.monthButtonText}>Previous</Text>
           </Pressable>
           <Text style={styles.monthLabel}>{monthLabel}</Text>
-          <Pressable
+          <Pressable accessibilityState={{ disabled: saving }} disabled={saving}
             onPress={onNextMonth}
             accessibilityRole="button"
             accessibilityLabel="Next month"
@@ -182,7 +184,7 @@ export function BudgetManagementView({
             Income
           </Text>
           {!incomeForm ? (
-            <Pressable
+            <Pressable accessibilityState={{ disabled: saving }} disabled={saving}
               onPress={onStartAddIncome}
               accessibilityRole="button"
               accessibilityLabel="Add income entry"
@@ -204,7 +206,7 @@ export function BudgetManagementView({
 
             <View style={styles.fieldGroup}>
               <Text style={styles.label}>Label</Text>
-              <TextInput
+              <TextInput editable={!saving}
                 value={incomeForm.label}
                 onChangeText={(label) => onUpdateIncomeForm({ label, error: null })}
                 placeholder="e.g. Main salary"
@@ -220,11 +222,11 @@ export function BudgetManagementView({
                 {(['salary', 'one_off'] as const).map((type) => {
                   const selected = incomeForm.type === type;
                   return (
-                    <Pressable
+                    <Pressable disabled={saving}
                       key={type}
                       onPress={() => onUpdateIncomeForm({ type })}
                       accessibilityRole="radio"
-                      accessibilityState={{ selected }}
+                      accessibilityState={{ selected, disabled: saving }}
                       accessibilityLabel={type === 'salary' ? 'Regular salary' : 'One-off income'}
                       style={[
                         styles.segmentButton,
@@ -249,7 +251,7 @@ export function BudgetManagementView({
               <Text style={styles.label}>Monthly amount (GBP)</Text>
               <View style={styles.currencyRow}>
                 <Text style={styles.currencyPrefix}>£</Text>
-                <TextInput
+                <TextInput editable={!saving}
                   value={incomeForm.amountInput}
                   onChangeText={(amountInput) => onUpdateIncomeForm({ amountInput, error: null })}
                   keyboardType="decimal-pad"
@@ -268,7 +270,7 @@ export function BudgetManagementView({
             ) : null}
 
             <View style={styles.formActions}>
-              <Pressable
+              <Pressable accessibilityState={{ disabled: saving }} disabled={saving}
                 onPress={onCancelIncomeForm}
                 accessibilityRole="button"
                 accessibilityLabel="Cancel income edit"
@@ -279,7 +281,7 @@ export function BudgetManagementView({
               >
                 <Text style={styles.ghostButtonText}>Cancel</Text>
               </Pressable>
-              <Pressable
+              <Pressable accessibilityState={{ disabled: saving }} disabled={saving}
                 onPress={onSaveIncomeForm}
                 accessibilityRole="button"
                 accessibilityLabel="Save income entry"
@@ -288,7 +290,7 @@ export function BudgetManagementView({
                   pressed ? styles.primaryButtonPressed : null,
                 ]}
               >
-                <Text style={styles.primaryButtonText}>Save</Text>
+                <Text style={styles.primaryButtonText}>{saving ? 'Saving...' : 'Save'}</Text>
               </Pressable>
             </View>
           </View>
@@ -315,7 +317,7 @@ export function BudgetManagementView({
                   <Text style={[styles.rowAmount, tabularNums]}>{formatGbp(entry.amount)}</Text>
                 </View>
                 <View style={styles.rowActions}>
-                  <Pressable
+                  <Pressable accessibilityState={{ disabled: saving }} disabled={saving}
                     onPress={() => onStartEditIncome(entry)}
                     accessibilityRole="button"
                     accessibilityLabel={`Edit ${entry.label}`}
@@ -324,7 +326,7 @@ export function BudgetManagementView({
                   >
                     <Text style={styles.linkActionText}>Edit</Text>
                   </Pressable>
-                  <Pressable
+                  <Pressable accessibilityState={{ disabled: saving }} disabled={saving}
                     onPress={() => onDeleteIncome(entry)}
                     accessibilityRole="button"
                     accessibilityLabel={`Remove ${entry.label}`}
@@ -347,7 +349,7 @@ export function BudgetManagementView({
             Allocations
           </Text>
           {!isEditingSplit ? (
-            <Pressable
+            <Pressable accessibilityState={{ disabled: saving }} disabled={saving}
               onPress={onStartEditSplit}
               accessibilityRole="button"
               accessibilityLabel="Edit bucket percentages"
@@ -401,7 +403,7 @@ export function BudgetManagementView({
                         fieldError ? styles.inputError : null,
                       ]}
                     >
-                      <TextInput
+                      <TextInput editable={!saving}
                         value={percentageInputs[bucket]}
                         onChangeText={(value) => onChangePercentage(bucket, value)}
                         keyboardType="number-pad"
@@ -428,7 +430,7 @@ export function BudgetManagementView({
             ) : null}
 
             <View style={styles.formActions}>
-              <Pressable
+              <Pressable accessibilityState={{ disabled: saving }} disabled={saving}
                 onPress={onResetSplitDefaults}
                 accessibilityRole="button"
                 accessibilityLabel="Reset percentages to 50, 20, 20, 10"
@@ -437,7 +439,7 @@ export function BudgetManagementView({
                 <Text style={styles.linkActionText}>Reset 50/20/20/10</Text>
               </Pressable>
               <View style={styles.formRightActions}>
-                <Pressable
+                <Pressable accessibilityState={{ disabled: saving }} disabled={saving}
                   onPress={onCancelSplit}
                   accessibilityRole="button"
                   accessibilityLabel="Cancel split changes"
@@ -451,14 +453,14 @@ export function BudgetManagementView({
                 <Pressable
                   onPress={onSaveSplit}
                   disabled={
-                    percentageValidation.parsed === null ||
+                    saving || percentageValidation.parsed === null ||
                     percentageValidation.totalError !== null
                   }
                   accessibilityRole="button"
                   accessibilityLabel="Save split percentages"
                   accessibilityState={{
                     disabled:
-                      percentageValidation.parsed === null ||
+                      saving || percentageValidation.parsed === null ||
                       percentageValidation.totalError !== null,
                   }}
                   style={({ pressed }) => [
@@ -469,7 +471,7 @@ export function BudgetManagementView({
                     pressed ? styles.primaryButtonPressed : null,
                   ]}
                 >
-                  <Text style={styles.primaryButtonText}>Save</Text>
+                  <Text style={styles.primaryButtonText}>{saving ? 'Saving...' : 'Save'}</Text>
                 </Pressable>
               </View>
             </View>
@@ -549,7 +551,7 @@ export function BudgetManagementView({
                           {formatGbp(pot.plannedAmount)}
                         </Text>
                         <View style={styles.subPotActions}>
-                          <Pressable
+                          <Pressable accessibilityState={{ disabled: saving }} disabled={saving}
                             onPress={() => onStartEditSubPot(pot)}
                             accessibilityRole="button"
                             accessibilityLabel={`Edit ${pot.name}`}
@@ -557,7 +559,7 @@ export function BudgetManagementView({
                           >
                             <Text style={styles.linkActionText}>Edit</Text>
                           </Pressable>
-                          <Pressable
+                          <Pressable accessibilityState={{ disabled: saving }} disabled={saving}
                             onPress={() => onDeleteSubPot(pot)}
                             accessibilityRole="button"
                             accessibilityLabel={`Delete ${pot.name}`}
@@ -575,7 +577,7 @@ export function BudgetManagementView({
                   <View style={styles.inlineForm}>
                     <View style={styles.fieldGroup}>
                       <Text style={styles.label}>Sub-pot name</Text>
-                      <TextInput
+                      <TextInput editable={!saving}
                         value={subPotForm.name}
                         onChangeText={(name) => onUpdateSubPotForm({ name, error: null })}
                         placeholder="e.g. Rent"
@@ -588,7 +590,7 @@ export function BudgetManagementView({
                       <Text style={styles.label}>Planned amount (GBP)</Text>
                       <View style={styles.currencyRow}>
                         <Text style={styles.currencyPrefix}>£</Text>
-                        <TextInput
+                        <TextInput editable={!saving}
                           value={subPotForm.amountInput}
                           onChangeText={(amountInput) =>
                             onUpdateSubPotForm({ amountInput, error: null })
@@ -607,7 +609,7 @@ export function BudgetManagementView({
                       </Text>
                     ) : null}
                     <View style={styles.formActions}>
-                      <Pressable
+                      <Pressable accessibilityState={{ disabled: saving }} disabled={saving}
                         onPress={onCancelSubPotForm}
                         accessibilityRole="button"
                         accessibilityLabel="Cancel sub-pot edit"
@@ -615,18 +617,18 @@ export function BudgetManagementView({
                       >
                         <Text style={styles.ghostButtonText}>Cancel</Text>
                       </Pressable>
-                      <Pressable
+                      <Pressable accessibilityState={{ disabled: saving }} disabled={saving}
                         onPress={onSaveSubPotForm}
                         accessibilityRole="button"
                         accessibilityLabel="Save sub-pot"
                         style={styles.primaryButton}
                       >
-                        <Text style={styles.primaryButtonText}>Save</Text>
+                        <Text style={styles.primaryButtonText}>{saving ? 'Saving...' : 'Save'}</Text>
                       </Pressable>
                     </View>
                   </View>
                 ) : (
-                  <Pressable
+                  <Pressable accessibilityState={{ disabled: saving }} disabled={saving}
                     onPress={() => onStartAddSubPot(bucket)}
                     accessibilityRole="button"
                     accessibilityLabel={`Add sub-pot to ${meta.label}`}

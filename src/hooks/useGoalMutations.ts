@@ -34,6 +34,7 @@ export function useGoalMutations() {
   const create = useMutation({
     mutationKey: [...queryKey, 'create'],
     networkMode: 'always',
+    retry: false,
     mutationFn: (input: GoalInput) => runFinancialRequest(session, useMocks, (token) =>
       useMocks ? createMockGoal(input) : createGoal(input, token)),
     onSuccess: () => invalidate(),
@@ -41,6 +42,7 @@ export function useGoalMutations() {
   const update = useMutation({
     mutationKey: [...queryKey, 'update'],
     networkMode: 'always',
+    retry: false,
     mutationFn: ({ goalId, input }: { goalId: string; input: Partial<GoalInput> }) => runFinancialRequest(session, useMocks, (token) =>
       useMocks ? updateMockGoal(goalId, input) : updateGoal(goalId, input, token)),
     onSuccess: () => invalidate(),
@@ -48,6 +50,7 @@ export function useGoalMutations() {
   const remove = useMutation({
     mutationKey: [...queryKey, 'remove'],
     networkMode: 'always',
+    retry: false,
     mutationFn: (goalId: string) => runFinancialRequest(session, useMocks, async (token) => {
       if (useMocks) deleteMockGoal(goalId);
       else await deleteGoal(goalId, token);
@@ -57,6 +60,7 @@ export function useGoalMutations() {
   const contribute = useMutation({
     mutationKey: [...queryKey, 'contribute'],
     networkMode: 'always',
+    retry: false,
     mutationFn: ({ goalId, amountPence }: { goalId: string; amountPence: number }) => runFinancialRequest(session, useMocks, (token) =>
       useMocks ? addMockContribution(goalId, amountPence) : createContribution(goalId, amountPence, token)),
     onSuccess: () => invalidate(),
@@ -64,6 +68,7 @@ export function useGoalMutations() {
   const removeContribution = useMutation({
     mutationKey: [...queryKey, 'removeContribution'],
     networkMode: 'always',
+    retry: false,
     mutationFn: ({ goalId, contributionId }: { goalId: string; contributionId: string }) => runFinancialRequest(session, useMocks, async (token) => {
       if (useMocks) removeMockContribution(goalId, contributionId);
       else await deleteContribution(goalId, contributionId, token);

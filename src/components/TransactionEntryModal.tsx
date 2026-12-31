@@ -16,6 +16,7 @@ import type { CreateTransactionInput, TransactionItem } from '@/services/transac
 
 interface Props {
   visible: boolean;
+  saving: boolean;
   mode: 'create' | 'edit';
   subPots: readonly SubPot[];
   dateInput: string;
@@ -30,6 +31,7 @@ export function TransactionEntryModal(props: Props) {
   const { visible, initial } = props;
 
   const closeWithKeyboardDismissed = () => {
+    if (props.saving) return;
     void KeyboardController.dismiss();
     props.onClose();
   };
@@ -57,7 +59,7 @@ export function TransactionEntryModal(props: Props) {
   );
 }
 
-function TransactionEntryForm({ mode, subPots, initial, dateInput, onDateChange, onClose, onDelete, onSubmit }: Props) {
+function TransactionEntryForm({ saving: submitting, mode, subPots, initial, dateInput, onDateChange, onClose, onDelete, onSubmit }: Props) {
   const insets = useSafeAreaInsets();
   const descriptionRef = useRef<ComponentRef<typeof TextInput>>(null);
   const amountRef = useRef<ComponentRef<typeof TextInput>>(null);
@@ -72,7 +74,6 @@ function TransactionEntryForm({ mode, subPots, initial, dateInput, onDateChange,
   const transactionMonth = calendarDateMonth(dateInput);
   const subPotId = selectedPot?.month === transactionMonth ? selectedPot?.id ?? null : null;
   const [error, setError] = useState<string | null>(null);
-  const [submitting, setSubmitting] = useState(false);
 
   const availableSubPots = subPots.filter((pot) => pot.bucket === bucket);
 
@@ -92,7 +93,6 @@ function TransactionEntryForm({ mode, subPots, initial, dateInput, onDateChange,
       setError('Enter a date as YYYY-MM-DD.');
       return;
     }
-    setSubmitting(true);
     setError(null);
     try {
       await onSubmit({
@@ -106,8 +106,6 @@ function TransactionEntryForm({ mode, subPots, initial, dateInput, onDateChange,
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not save transaction.');
-    } finally {
-      setSubmitting(false);
     }
   };
 
@@ -119,7 +117,7 @@ function TransactionEntryForm({ mode, subPots, initial, dateInput, onDateChange,
       <Text style={styles.title}>{mode === 'create' ? 'New transaction' : 'Edit transaction'}</Text>
       <View style={styles.field}>
         <Text style={styles.label}>Description</Text>
-        <TextInput
+        <TextInput editable={!submitting}
           ref={descriptionRef}
           value={description}
           onChangeText={setDescription}
@@ -133,7 +131,7 @@ function TransactionEntryForm({ mode, subPots, initial, dateInput, onDateChange,
       </View>
       <View style={styles.field}>
         <Text style={styles.label}>Amount (GBP)</Text>
-        <TextInput
+        <TextInput editable={!submitting}
           ref={amountRef}
           value={amountInput}
           onChangeText={setAmountInput}
@@ -148,7 +146,7 @@ function TransactionEntryForm({ mode, subPots, initial, dateInput, onDateChange,
       </View>
       <View style={styles.field}>
         <Text style={styles.label}>Date (YYYY-MM-DD)</Text>
-        <TextInput
+        <TextInput editable={!submitting}
           ref={dateRef}
           value={dateInput}
           onChangeText={onDateChange}
@@ -218,6 +216,8 @@ function TransactionEntryForm({ mode, subPots, initial, dateInput, onDateChange,
       <View style={styles.actions}>
         {mode === 'edit' && onDelete ? (
           <Pressable
+            disabled={submitting}
+            accessibilityState={{ disabled: submitting }}
             onPress={() => {
               Alert.alert('Delete transaction', 'Delete this transaction?', [
                 { text: 'Cancel', style: 'cancel' },
@@ -233,7 +233,7 @@ function TransactionEntryForm({ mode, subPots, initial, dateInput, onDateChange,
             <Text style={styles.dangerText}>Delete</Text>
           </Pressable>
         ) : null}
-        <Pressable onPress={onClose} style={styles.ghost} accessibilityRole="button" accessibilityLabel="Cancel">
+        <Pressable disabled={submitting} accessibilityState={{ disabled: submitting }} onPress={onClose} style={styles.ghost} accessibilityRole="button" accessibilityLabel="Cancel">
           <Text style={styles.ghostText}>Cancel</Text>
         </Pressable>
         <Pressable

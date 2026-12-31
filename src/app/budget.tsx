@@ -14,6 +14,9 @@ import { useBudgetManagement } from "@/hooks/useBudgetManagement";
 export default function BudgetScreen() {
   const {
     isLoading,
+    hasBudgetData,
+    isOffline,
+    cachedAt,
     recoveryError,
     remoteError,
     saveError,
@@ -54,7 +57,7 @@ export default function BudgetScreen() {
   return (
     <ScreenContainer>
       {remoteError ? (
-        <InfoCard title="Could not load budget" description={remoteError}>
+        <InfoCard title={isOffline ? "Offline" : "Could not load budget"} description={hasBudgetData ? `${remoteError} Showing saved budget data.` : remoteError}>
           <Pressable
             onPress={retryBudget}
             style={styles.recoveryButton}
@@ -66,12 +69,14 @@ export default function BudgetScreen() {
       {saveError ? (
         <InfoCard title="Could not save" description={saveError} />
       ) : null}
-      <BudgetManagementView {...viewProps} />
+      {cachedAt !== null ? <Text style={styles.freshness}>Saved data · last refreshed {new Date(cachedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</Text> : null}
+      {hasBudgetData ? <BudgetManagementView {...viewProps} /> : null}
     </ScreenContainer>
   );
 }
 
 const styles = StyleSheet.create({
+  freshness: { ...typography.caption, color: palette.textSecondary },
   skeletonCard: {
     height: 120,
     backgroundColor: palette.surfaceSubtle,

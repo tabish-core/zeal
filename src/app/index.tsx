@@ -7,16 +7,13 @@ import { TransactionEntryModal } from '@/components/TransactionEntryModal';
 import { borderWidth, palette, radii, spacing, touchTarget, typography } from '@/constants/theme';
 import { useDashboardBudgetQuery } from '@/hooks/useDashboardBudgetQuery';
 import { formatGbp } from '@/services/moneyFormat';
-import { useRefreshTransactionTotals } from '@/hooks/useRefreshTransactionTotals';
-import { createTransaction, writeTransaction, type CreateTransactionInput } from '@/services/transactionsApi';
+import { useTransactionMutation } from '@/hooks/useTransactionMutation';
+import { type CreateTransactionInput } from '@/services/transactionsApi';
 import { useTransactionsQuery } from '@/hooks/useTransactionsQuery';
 import { calendarDateMonth, getCurrentUkMonth, shiftMonth, formatMonthLabel, todayUkDate } from '@/services/date';
-import { selectFinancialSession } from '@/store/authSlice';
-import { useAppSelector } from '@/store/hooks';
 
 export default function HomeScreen() {
-  const session = useAppSelector(selectFinancialSession);
-  const refreshTransactionTotals = useRefreshTransactionTotals();
+  const transactionMutation = useTransactionMutation();
   const [month, setMonth] = useState(getCurrentUkMonth());
   const [modalVisible, setModalVisible] = useState(false);
 
@@ -33,8 +30,7 @@ export default function HomeScreen() {
   const recent = transactionsQuery.data?.items ?? [];
 
   const handleCreate = async (input: CreateTransactionInput) => {
-    await writeTransaction(session, (token) => createTransaction(input, token));
-    await refreshTransactionTotals();
+    await transactionMutation.save({ kind: 'create', input });
   };
 
   return (
@@ -142,6 +138,7 @@ export default function HomeScreen() {
       </Pressable>
 
       <TransactionEntryModal
+        saving={transactionMutation.isPending}
         visible={modalVisible}
         mode="create"
         dateInput={transactionDate}

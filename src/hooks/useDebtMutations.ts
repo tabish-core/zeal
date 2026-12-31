@@ -26,15 +26,19 @@ export function useDebtMutations() {
   const session = useAppSelector(selectFinancialSession);
   const { useMocks } = getPublicConfig();
   const queryKey = financialQueryKey(session, useMocks, 'debts');
-  const invalidate = (debtId?: string) => {
+  const invalidate = async (debtId?: string) => {
     if (!isFinancialSessionCurrent(session)) return;
-    if (debtId) client.removeQueries({ queryKey: [...queryKey, debtId, 'repayments'] });
+    // Reset observed, manually paged history too; removing a cache entry alone
+    // leaves its mounted observer holding the old pages and offsets.
+    if (debtId) await client.resetQueries({ queryKey: [...queryKey, debtId, 'repayments'] });
+    if (!isFinancialSessionCurrent(session)) return;
     return client.invalidateQueries({ queryKey });
   };
 
   const create = useMutation({
     mutationKey: [...queryKey, 'create'],
     networkMode: 'always',
+    retry: false,
     mutationFn: (input: DebtInput) => runFinancialRequest(session, useMocks, (token) =>
       useMocks ? createMockDebt(input) : createDebt(input, token)),
     onSuccess: () => invalidate(),
@@ -42,6 +46,7 @@ export function useDebtMutations() {
   const update = useMutation({
     mutationKey: [...queryKey, 'update'],
     networkMode: 'always',
+    retry: false,
     mutationFn: ({ debtId, input }: { debtId: string; input: Partial<DebtInput> }) => runFinancialRequest(session, useMocks, (token) =>
       useMocks ? updateMockDebt(debtId, input) : updateDebt(debtId, input, token)),
     onSuccess: (_data, variables) => invalidate(variables.debtId),
@@ -49,6 +54,7 @@ export function useDebtMutations() {
   const remove = useMutation({
     mutationKey: [...queryKey, 'remove'],
     networkMode: 'always',
+    retry: false,
     mutationFn: (debtId: string) => runFinancialRequest(session, useMocks, async (token) => {
       if (useMocks) deleteMockDebt(debtId);
       else await deleteDebt(debtId, token);
@@ -58,6 +64,7 @@ export function useDebtMutations() {
   const repay = useMutation({
     mutationKey: [...queryKey, 'repay'],
     networkMode: 'always',
+    retry: false,
     mutationFn: (input: { debtId: string; amountPence: number; repaymentDate: string; description: string | null }) => runFinancialRequest(session, useMocks, (token) =>
       useMocks ? addMockRepayment(input.debtId, input.amountPence, input.repaymentDate, input.description) : createRepayment(input.debtId, input.amountPence, input.repaymentDate, input.description, token)),
     onSuccess: (_data, variables) => invalidate(variables.debtId),
@@ -65,6 +72,7 @@ export function useDebtMutations() {
   const removeRepayment = useMutation({
     mutationKey: [...queryKey, 'removeRepayment'],
     networkMode: 'always',
+    retry: false,
     mutationFn: ({ debtId, repaymentId }: { debtId: string; repaymentId: string }) => runFinancialRequest(session, useMocks, async (token) => {
       if (useMocks) removeMockRepayment(debtId, repaymentId);
       else await deleteRepayment(debtId, repaymentId, token);

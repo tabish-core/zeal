@@ -6,18 +6,15 @@ import { InfoCard, ScreenContainer } from '@/components/ScreenContainer';
 import { TransactionEntryModal } from '@/components/TransactionEntryModal';
 import { borderWidth, palette, radii, spacing, touchTarget, typography } from '@/constants/theme';
 import { BUCKET_ORDER } from '@/services/budgetService';
-import { useRefreshTransactionTotals } from '@/hooks/useRefreshTransactionTotals';
-import { createTransaction, deleteTransaction, updateTransaction, writeTransaction, type CreateTransactionInput, type TransactionFilters, type TransactionItem } from '@/services/transactionsApi';
+import { useTransactionMutation } from '@/hooks/useTransactionMutation';
+import { type CreateTransactionInput, type TransactionFilters, type TransactionItem } from '@/services/transactionsApi';
 import { useDashboardBudgetQuery } from '@/hooks/useDashboardBudgetQuery';
 import { useTransactionsInfiniteQuery } from '@/hooks/useTransactionsInfiniteQuery';
 import { formatGbp } from '@/services/moneyFormat';
 import { calendarDateMonth, getCurrentUkMonth, shiftMonth, formatMonthLabel, todayUkDate } from '@/services/date';
-import { selectFinancialSession } from '@/store/authSlice';
-import { useAppSelector } from '@/store/hooks';
 
 export default function ActivityScreen() {
-  const session = useAppSelector(selectFinancialSession);
-  const refreshTransactionTotals = useRefreshTransactionTotals();
+  const transactionMutation = useTransactionMutation();
   const [month, setMonth] = useState<string | undefined>(getCurrentUkMonth());
   const [search, setSearch] = useState('');
   const [bucketFilter, setBucketFilter] = useState<TransactionFilters['bucket']>(undefined);
@@ -42,20 +39,17 @@ export default function ActivityScreen() {
   const items = query.data?.pages.flatMap((page) => page.items) ?? [];
 
   const handleCreate = async (input: CreateTransactionInput) => {
-    await writeTransaction(session, (token) => createTransaction(input, token));
-    await refreshTransactionTotals();
+    await transactionMutation.save({ kind: 'create', input });
   };
 
   const handleUpdate = async (input: CreateTransactionInput) => {
     if (!editing) return;
-    await writeTransaction(session, (token) => updateTransaction(editing.id, input, token));
-    await refreshTransactionTotals();
+    await transactionMutation.save({ kind: 'update', previous: editing, input });
   };
 
   const handleDelete = async () => {
     if (!editing) return;
-    await writeTransaction(session, (token) => deleteTransaction(editing.id, token));
-    await refreshTransactionTotals();
+    await transactionMutation.save({ kind: 'delete', previous: editing });
   };
 
   return (
@@ -156,6 +150,7 @@ export default function ActivityScreen() {
       </Pressable>
 
       <TransactionEntryModal
+        saving={transactionMutation.isPending}
         visible={modalVisible}
         mode={editing ? 'edit' : 'create'}
         dateInput={transactionDate}

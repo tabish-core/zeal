@@ -6,6 +6,7 @@ import { MAX_SAFE_INCOME_PENCE } from '@/services/budgetSplitResolver';
 import type { BudgetPercentages, IncomeEntry, Pence, SubPot } from '@/types';
 import { beginSession, clearAuth, setConfigMissing, suspendSession } from '@/store/authSlice';
 
+// Account-scoped client workspace snapshots. API budget responses stay in Query.
 export interface BudgetDataSnapshot {
   readonly version: 1;
   readonly incomeEntries: IncomeEntry[];
