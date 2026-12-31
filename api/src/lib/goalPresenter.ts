@@ -1,4 +1,4 @@
-import { calculateGoalProgress } from './goalProgress';
+import { calculateGoalProgress } from './goalProgress.js';
 
 export interface ContributionRow {
   readonly id: string;

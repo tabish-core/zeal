@@ -1,7 +1,7 @@
 import type { MiddlewareHandler } from 'hono';
 
-import { fail } from '../lib/response';
-import { getSupabaseAuthClient } from '../lib/supabase';
+import { fail } from '../lib/response.js';
+import { getSupabaseAuthClient } from '../lib/supabase.js';
 
 export interface AuthenticatedUser {
   readonly id: string;

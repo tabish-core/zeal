@@ -1,12 +1,12 @@
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 
-import { calculateDebtProgress } from '../lib/debtProgress';
-import { isValidCalendarDate } from '../lib/date';
-import { logDbError } from '../lib/dbLog';
-import { fail, ok } from '../lib/response';
-import { getUserSupabase, type DbClient } from '../lib/supabase';
-import { requireAuth, type AuthEnv } from '../middleware/auth';
+import { calculateDebtProgress } from '../lib/debtProgress.js';
+import { isValidCalendarDate } from '../lib/date.js';
+import { logDbError } from '../lib/dbLog.js';
+import { fail, ok } from '../lib/response.js';
+import { getUserSupabase, type DbClient } from '../lib/supabase.js';
+import { requireAuth, type AuthEnv } from '../middleware/auth.js';
 
 const idSchema = z.string().uuid();
 const moneySchema = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);

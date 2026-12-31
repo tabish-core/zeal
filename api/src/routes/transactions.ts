@@ -2,12 +2,12 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
 
-import { isValidCalendarDate, toUkYearMonth } from '../lib/date';
-import { fail, ok } from '../lib/response';
-import { logDbError } from '../lib/dbLog';
-import { getUserSupabase, type DbClient } from '../lib/supabase';
-import { isSubPotCompatible, type SubPotScope } from '../lib/subPotScope';
-import { requireAuth, type AuthEnv } from '../middleware/auth';
+import { isValidCalendarDate, toUkYearMonth } from '../lib/date.js';
+import { fail, ok } from '../lib/response.js';
+import { logDbError } from '../lib/dbLog.js';
+import { getUserSupabase, type DbClient } from '../lib/supabase.js';
+import { isSubPotCompatible, type SubPotScope } from '../lib/subPotScope.js';
+import { requireAuth, type AuthEnv } from '../middleware/auth.js';
 
 const bucketSchema = z.enum(['needs', 'wants', 'savings', 'debt']);
 

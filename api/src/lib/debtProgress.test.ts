@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { calculateDebtProgress } from './debtProgress';
+import { calculateDebtProgress } from './debtProgress.js';
 
 describe('calculateDebtProgress', () => {
   it('calculates paid amount, outstanding balance and whole percent', () => {

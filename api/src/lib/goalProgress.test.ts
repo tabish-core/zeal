@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { calculateGoalProgress } from './goalProgress';
+import { calculateGoalProgress } from './goalProgress.js';
 
 describe('calculateGoalProgress', () => {
   it('returns integer saved pence and whole percentage', () => {

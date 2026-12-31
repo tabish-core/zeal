@@ -7,11 +7,11 @@ import {
   calculateBucketAmounts,
   DEFAULT_PERCENTAGES,
   type BucketKey,
-} from '../lib/budgetCalc';
-import { fail, ok } from '../lib/response';
-import { logDbError } from '../lib/dbLog';
-import { getUserSupabase } from '../lib/supabase';
-import { requireAuth, type AuthEnv } from '../middleware/auth';
+} from '../lib/budgetCalc.js';
+import { fail, ok } from '../lib/response.js';
+import { logDbError } from '../lib/dbLog.js';
+import { getUserSupabase } from '../lib/supabase.js';
+import { requireAuth, type AuthEnv } from '../middleware/auth.js';
 
 const bucketSchema = z.enum(['needs', 'wants', 'savings', 'debt']);
 

@@ -1,10 +1,10 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
 
-import { fail, ok } from '../lib/response';
-import { logDbError } from '../lib/dbLog';
-import { getUserSupabase } from '../lib/supabase';
-import { requireAuth, type AuthEnv } from '../middleware/auth';
+import { fail, ok } from '../lib/response.js';
+import { logDbError } from '../lib/dbLog.js';
+import { getUserSupabase } from '../lib/supabase.js';
+import { requireAuth, type AuthEnv } from '../middleware/auth.js';
 
 const householdIdSchema = z.string().uuid();
 const memberIdSchema = z.string().uuid();

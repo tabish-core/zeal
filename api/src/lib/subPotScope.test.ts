@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { isSubPotCompatible, type SubPotScope } from './subPotScope';
+import { isSubPotCompatible, type SubPotScope } from './subPotScope.js';
 
 const scope: SubPotScope = { month: '2025-06', bucket: 'needs' };
 

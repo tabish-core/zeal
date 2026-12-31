@@ -1,12 +1,12 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
 
-import { presentGoal, type ContributionRow, type GoalRow } from '../lib/goalPresenter';
-import { fail, ok } from '../lib/response';
-import { logDbError } from '../lib/dbLog';
-import { getUserSupabase } from '../lib/supabase';
-import { isValidCalendarDate } from '../lib/date';
-import { requireAuth, type AuthEnv } from '../middleware/auth';
+import { presentGoal, type ContributionRow, type GoalRow } from '../lib/goalPresenter.js';
+import { fail, ok } from '../lib/response.js';
+import { logDbError } from '../lib/dbLog.js';
+import { getUserSupabase } from '../lib/supabase.js';
+import { isValidCalendarDate } from '../lib/date.js';
+import { requireAuth, type AuthEnv } from '../middleware/auth.js';
 
 const goalIdSchema = z.string().uuid();
 const goalFields = {

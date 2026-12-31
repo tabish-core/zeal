@@ -3,7 +3,7 @@ import path from 'node:path';
 
 import { serve } from '@hono/node-server';
 
-import { app } from './app';
+import { app } from './app.js';
 
 /**
  * Local Hono API server for live Supabase integration testing.
