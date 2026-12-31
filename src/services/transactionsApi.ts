@@ -1,5 +1,6 @@
-import { apiFetch } from '@/services/apiClient';
-import { getPublicConfig } from '@/services/env';
+import { ApiError, apiFetch } from '@/services/apiClient';
+import { getPublicConfig, type PublicAppConfig } from '@/services/env';
+import { getAccessToken } from '@/services/session';
 import type { BudgetBucket, ISODate, ISOTimestamp, Pence, YearMonth } from '@/types';
 
 export interface TransactionItem {
@@ -35,6 +36,20 @@ export interface CreateTransactionInput {
   readonly transactionDate: ISODate;
   readonly bucket?: BudgetBucket | null;
   readonly subPotId?: string | null;
+}
+
+export async function readTransactions(
+  filters: TransactionFilters,
+  { useMocks, apiBaseUrl }: Pick<PublicAppConfig, 'useMocks' | 'apiBaseUrl'>,
+): Promise<TransactionPage> {
+  if (useMocks) {
+    return { items: [], total: 0, limit: filters.limit ?? 20, offset: filters.offset ?? 0 };
+  }
+  if (!apiBaseUrl) {
+    throw new ApiError('API base URL is not configured.', 0);
+  }
+  const accessToken = await getAccessToken();
+  return fetchTransactions(filters, accessToken);
 }
 
 export async function fetchTransactions(
