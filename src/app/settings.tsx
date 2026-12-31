@@ -48,8 +48,7 @@ export default function SettingsScreen() {
     >
       <InfoCard
         title="Defaults"
-        description="Core calculation preferences for this build."
-      >
+        description="Default settings for new budgets.">
         <View style={styles.row}>
           <Text style={styles.rowLabel}>Currency</Text>
           <Text style={styles.rowValue}>GBP (£)</Text>

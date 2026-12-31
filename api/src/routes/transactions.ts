@@ -6,6 +6,7 @@ import { isValidCalendarDate, toUkYearMonth } from '../lib/date';
 import { fail, ok } from '../lib/response';
 import { logDbError } from '../lib/dbLog';
 import { getUserSupabase, type DbClient } from '../lib/supabase';
+import { isSubPotCompatible, type SubPotScope } from '../lib/subPotScope';
 import { requireAuth, type AuthEnv } from '../middleware/auth';
 
 const bucketSchema = z.enum(['needs', 'wants', 'savings', 'debt']);
@@ -27,11 +28,11 @@ const createTransactionSchema = z.object({
 
 const updateTransactionSchema = createTransactionSchema.partial();
 
-async function assertSubPotAccess(
+async function getSubPotAccess(
   supabase: DbClient,
   userId: string,
   subPotId: string,
-): Promise<boolean> {
+): Promise<SubPotScope | null> {
   const { data: pot, error: potError } = await supabase
     .from('budget_sub_pots')
     .select('bucket_id')
@@ -43,11 +44,11 @@ async function assertSubPotAccess(
     throw new Error('Could not check sub-pot access.');
   }
 
-  if (!pot) return false;
+  if (!pot) return null;
 
   const { data: bucket, error: bucketError } = await supabase
     .from('budget_buckets')
-    .select('budget_id')
+    .select('id, bucket, budget_id')
     .eq('id', pot.bucket_id)
     .maybeSingle();
 
@@ -56,11 +57,11 @@ async function assertSubPotAccess(
     throw new Error('Could not check sub-pot access.');
   }
 
-  if (!bucket) return false;
+  if (!bucket) return null;
 
   const { data: budget, error: budgetError } = await supabase
     .from('budgets')
-    .select('owner_user_id, household_id')
+    .select('id, owner_user_id, household_id, month')
     .eq('id', bucket.budget_id)
     .maybeSingle();
 
@@ -69,23 +70,30 @@ async function assertSubPotAccess(
     throw new Error('Could not check sub-pot access.');
   }
 
-  if (!budget) return false;
-  if (budget.owner_user_id === userId) return true;
-  if (!budget.household_id) return false;
+  if (!budget) return null;
 
-  const { data: membership, error: membershipError } = await supabase
-    .from('household_members')
-    .select('user_id')
-    .eq('household_id', budget.household_id)
-    .eq('user_id', userId)
-    .maybeSingle();
+  if (budget.owner_user_id !== userId) {
+    if (!budget.household_id) return null;
 
-  if (membershipError) {
-    logDbError('household_members', membershipError);
-    throw new Error('Could not check sub-pot access.');
+    const { data: membership, error: membershipError } = await supabase
+      .from('household_members')
+      .select('user_id')
+      .eq('household_id', budget.household_id)
+      .eq('user_id', userId)
+      .maybeSingle();
+
+    if (membershipError) {
+      logDbError('household_members', membershipError);
+      throw new Error('Could not check sub-pot access.');
+    }
+
+    if (!membership) return null;
   }
 
-  return Boolean(membership);
+  return {
+    month: budget.month,
+    bucket: bucket.bucket as SubPotScope['bucket'],
+  };
 }
 
 export const transactionsRouter = new Hono<AuthEnv>();
@@ -197,14 +205,10 @@ transactionsRouter.post('/', async (c) => {
   const supabase = getUserSupabase(c.get('authUser').accessToken);
 
   if (parsed.data.subPotId) {
-    let allowed: boolean;
+    let access: SubPotScope | null;
 
     try {
-      allowed = await assertSubPotAccess(
-        supabase,
-        userId,
-        parsed.data.subPotId,
-      );
+      access = await getSubPotAccess(supabase, userId, parsed.data.subPotId);
     } catch {
       return fail(
         c,
@@ -214,12 +218,21 @@ transactionsRouter.post('/', async (c) => {
       );
     }
 
-    if (!allowed) {
+    if (!access) {
       return fail(
         c,
         403,
         'FORBIDDEN',
         'Sub-pot is not available for this transaction.',
+      );
+    }
+
+    if (!isSubPotCompatible(access, month, parsed.data.bucket ?? null)) {
+      return fail(
+        c,
+        400,
+        'INVALID_SUB_POT',
+        'Sub-pot does not belong to this budget and month.',
       );
     }
   }
@@ -304,16 +317,44 @@ transactionsRouter.patch('/:id', async (c) => {
     patch.bucket = parsed.data.bucket;
   }
 
-  if (parsed.data.subPotId !== undefined) {
-    if (parsed.data.subPotId) {
-      let allowed: boolean;
+  const touchesAssociation =
+    parsed.data.subPotId !== undefined ||
+    parsed.data.bucket !== undefined ||
+    parsed.data.transactionDate !== undefined;
+
+  if (touchesAssociation) {
+    const { data: existing, error: existingError } = await supabase
+      .from('transactions')
+      .select('month, bucket, sub_pot_id')
+      .eq('id', id)
+      .eq('owner_user_id', userId)
+      .maybeSingle();
+
+    if (existingError) {
+      logDbError('transactions', existingError);
+      return fail(c, 500, 'DB_ERROR', 'Could not update transaction.');
+    }
+
+    if (!existing) {
+      return fail(c, 404, 'NOT_FOUND', 'Transaction not found.');
+    }
+
+    const targetSubPotId =
+      parsed.data.subPotId === undefined
+        ? existing.sub_pot_id
+        : parsed.data.subPotId;
+    const targetBucket =
+      parsed.data.bucket === undefined ? existing.bucket : parsed.data.bucket;
+    const targetMonth =
+      parsed.data.transactionDate === undefined
+        ? existing.month
+        : toUkYearMonth(parsed.data.transactionDate);
+
+    if (targetSubPotId) {
+      let access: SubPotScope | null;
 
       try {
-        allowed = await assertSubPotAccess(
-          supabase,
-          userId,
-          parsed.data.subPotId,
-        );
+        access = await getSubPotAccess(supabase, userId, targetSubPotId);
       } catch {
         return fail(
           c,
@@ -323,7 +364,7 @@ transactionsRouter.patch('/:id', async (c) => {
         );
       }
 
-      if (!allowed) {
+      if (!access) {
         return fail(
           c,
           403,
@@ -332,9 +373,18 @@ transactionsRouter.patch('/:id', async (c) => {
         );
       }
 
-      patch.sub_pot_id = parsed.data.subPotId;
-    } else {
-      patch.sub_pot_id = null;
+      if (!isSubPotCompatible(access, targetMonth, targetBucket)) {
+        return fail(
+          c,
+          400,
+          'INVALID_SUB_POT',
+          'Sub-pot does not belong to this budget and month.',
+        );
+      }
+    }
+
+    if (parsed.data.subPotId !== undefined) {
+      patch.sub_pot_id = parsed.data.subPotId ?? null;
     }
   }
 

@@ -57,7 +57,7 @@ export function GoalDetailScreen({ goalId }: { goalId: string }) {
 
   const header = (
     <View style={styles.content}>
-      <Pressable onPress={() => router.back()} accessibilityRole="button" accessibilityLabel="Back to goals" style={styles.back}><Text style={styles.backText}>‹ Goals</Text></Pressable>
+      <Pressable onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))} accessibilityRole="button" accessibilityLabel="Back to goals" style={styles.back}><Text style={styles.backText}>‹ Goals</Text></Pressable>
       {query.isError && goal ? <View style={styles.offline}><Text style={styles.offlineText}>{query.error instanceof ApiError && query.error.status === 0 ? 'Offline · saved goal details are available.' : 'Could not refresh · showing saved goal details.'}</Text></View> : null}
       {goal && query.isStale ? <Text style={styles.freshness}>Saved data · last refreshed {new Date(query.dataUpdatedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</Text> : null}
       {goal ? (

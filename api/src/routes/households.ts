@@ -46,10 +46,11 @@ householdsRouter.post('/', async (c) => {
 });
 
 householdsRouter.get('/', async (c) => {
+  const userId = c.get('authUser').id;
   const supabase = getUserSupabase(c.get('authUser').accessToken);
   const { data, error } = await supabase
     .from('households')
-    .select('id, name, created_at, household_members!inner(role)')
+    .select('id, name, created_at, household_members!inner(user_id, role)')
     .order('created_at', { ascending: false });
 
   if (error) {
@@ -57,12 +58,17 @@ householdsRouter.get('/', async (c) => {
     return fail(c, 500, 'DB_ERROR', 'Could not load households.');
   }
 
-  return ok(c, (data ?? []).map((household) => ({
-    id: household.id,
-    name: household.name,
-    createdAt: household.created_at,
-    role: household.household_members[0]?.role,
-  })));
+  return ok(c, (data ?? [])
+    .flatMap((household) =>
+      household.household_members
+        .filter((member) => member.user_id === userId)
+        .map((member) => ({
+          id: household.id,
+          name: household.name,
+          createdAt: household.created_at,
+          role: member.role,
+        })),
+    ));
 });
 
 householdsRouter.get('/:householdId/members', async (c) => {

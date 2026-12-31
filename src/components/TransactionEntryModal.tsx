@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import type { ComponentRef } from 'react';
 import { Alert, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import {
-  KeyboardAvoidingView,
   KeyboardController,
+  KeyboardStickyView,
 } from 'react-native-keyboard-controller';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -12,6 +12,7 @@ import { BUCKET_ORDER } from '@/services/budgetService';
 import { getAccessToken } from '@/services/session';
 import { fetchBudgetSnapshot } from '@/services/budgetApi';
 import { parseSignedGbpToPence } from '@/services/moneyFormat';
+import { todayUkDate } from '@/services/date';
 import type { BudgetBucket, Pence, SubPot } from '@/types';
 import type { TransactionItem } from '@/services/transactionsApi';
 
@@ -42,7 +43,7 @@ export function TransactionEntryModal(props: Props) {
           accessibilityLabel="Dismiss keyboard"
           accessibilityRole="button"
         />
-        <KeyboardAvoidingView behavior="padding" style={styles.sheet}>
+        <KeyboardStickyView style={styles.sheet}>
           {visible ? (
             <TransactionEntryForm
               key={initial?.id ?? 'create'}
@@ -50,7 +51,7 @@ export function TransactionEntryModal(props: Props) {
               onClose={closeWithKeyboardDismissed}
             />
           ) : null}
-        </KeyboardAvoidingView>
+        </KeyboardStickyView>
       </View>
     </Modal>
   );
@@ -64,7 +65,7 @@ function TransactionEntryForm({ mode, month, initial, onClose, onDelete, onSubmi
 
   const [description, setDescription] = useState(initial?.description ?? '');
   const [amountInput, setAmountInput] = useState(initial ? (initial.amountPence / 100).toFixed(2) : '');
-  const [dateInput, setDateInput] = useState(initial?.transactionDate ?? new Date().toISOString().slice(0, 10));
+  const [dateInput, setDateInput] = useState(initial?.transactionDate ?? todayUkDate());
   const [bucket, setBucket] = useState<BudgetBucket | null>(initial?.bucket ?? null);
   const [subPotId, setSubPotId] = useState<string | null>(initial?.subPotId ?? null);
   const [subPots, setSubPots] = useState<readonly SubPot[]>([]);

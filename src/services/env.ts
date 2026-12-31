@@ -30,7 +30,7 @@ export function getPublicConfig(): PublicAppConfig {
     supabaseUrl: readString(extra.supabaseUrl),
     supabaseAnonKey: readString(extra.supabaseAnonKey),
     apiBaseUrl: readString(extra.apiBaseUrl),
-    useMocks: typeof rawUseMocks === 'boolean' ? rawUseMocks : true,
+    useMocks: typeof rawUseMocks === 'boolean' ? rawUseMocks : false,
   };
 }
 

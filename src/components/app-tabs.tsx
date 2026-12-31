@@ -114,6 +114,8 @@ export default function AppTabs() {
       />
       <Tabs.Screen name="goals" options={{ href: null, headerTitle: 'Savings goals' }} />
       <Tabs.Screen name="goal/[goalId]" options={{ href: null, headerTitle: 'Goal details' }} />
+      <Tabs.Screen name="debts" options={{ href: null, headerTitle: 'Debts' }} />
+      <Tabs.Screen name="debt/[debtId]" options={{ href: null, headerTitle: 'Debt details' }} />
       <Tabs.Screen
         name="(auth)"
         options={{

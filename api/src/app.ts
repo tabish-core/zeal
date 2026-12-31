@@ -9,6 +9,7 @@ import { transactionsRouter } from './routes/transactions';
 import { householdsRouter } from './routes/households';
 import { dashboardRouter } from './routes/dashboard';
 import { goalsRouter } from './routes/goals';
+import { debtsRouter } from './routes/debts';
 
 export const app = new Hono();
 
@@ -16,6 +17,7 @@ app.use('*', safeRequestLogger);
 
 app.use('*', async (c, next) => {
   const env = getServerEnv();
+  console.log("something 222222")
   const corsMiddleware = cors({
     origin: (origin) => {
       if (!origin) return '';
@@ -42,4 +44,4 @@ app.route('/v1/transactions', transactionsRouter);
 app.route('/v1/households', householdsRouter);
 app.route('/v1/dashboard', dashboardRouter);
 app.route('/v1/goals', goalsRouter);
-
+app.route('/v1/debts', debtsRouter);

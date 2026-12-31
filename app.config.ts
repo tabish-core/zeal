@@ -45,7 +45,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     supabaseUrl: process.env.EXPO_PUBLIC_SUPABASE_URL ?? null,
     supabaseAnonKey: process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY ?? null,
     apiBaseUrl: process.env.EXPO_PUBLIC_API_BASE_URL ?? null,
-    useMocks: process.env.EXPO_PUBLIC_USE_MOCKS !== 'false',
+    useMocks: process.env.EXPO_PUBLIC_USE_MOCKS === 'true',
   },
 });
 

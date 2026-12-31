@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { DefaultTheme, ThemeProvider, router, useSegments } from 'expo-router';
+import { DefaultTheme, ThemeProvider, Redirect, router, Stack, useSegments } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { useEffect } from 'react';
 import { StyleSheet, View } from 'react-native';
@@ -121,7 +121,16 @@ function RouteGuard() {
   const segments = useSegments();
 
   useEffect(() => {
-    if (status !== 'authenticated' || isPasswordRecovery) return;
+    if (status === 'loading') return;
+
+    if (status === 'unauthenticated') {
+      const inAuth = segments[0] === '(auth)';
+      const inWelcome = segments[0] === 'welcome';
+      if (!inAuth && !inWelcome) router.replace('/sign-in');
+      return;
+    }
+
+    if (isPasswordRecovery) return;
     const inOnboarding = segments[0] === 'onboarding';
     const inAuth = segments[0] === '(auth)';
     const currentAuthScreen = segments[1];
@@ -136,6 +145,15 @@ function RouteGuard() {
 
   if (status === 'loading') {
     return <View style={styles.loadingScreen} />;
+  }
+
+  if (status === 'unauthenticated') {
+    const inAuth = segments[0] === '(auth)';
+    const inWelcome = segments[0] === 'welcome';
+    if (inAuth || inWelcome) {
+      return <Stack screenOptions={{ headerShown: false }} />;
+    }
+    return <Redirect href="/sign-in" />;
   }
 
   return <AppTabs />;

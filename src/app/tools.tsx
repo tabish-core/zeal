@@ -1,7 +1,7 @@
 import { router } from 'expo-router';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { InfoCard, ScreenContainer } from '@/components/ScreenContainer';
+import { ScreenContainer } from '@/components/ScreenContainer';
 import { borderWidth, palette, radii, spacing, touchTarget, typography } from '@/constants/theme';
 
 export default function ToolsScreen() {
@@ -34,13 +34,20 @@ export default function ToolsScreen() {
 
       <View style={styles.section}>
         <Text style={styles.sectionTitle} accessibilityRole="header">
-          Not yet active
+          Available
         </Text>
-        <InfoCard
-          title="Debt Planning"
-          description="Payoff ordering and repayment schedules are not yet active in this build."
-          statusLabel="Inactive"
-        />
+        <Pressable
+          onPress={() => router.push('/debts')}
+          accessibilityRole="button"
+          accessibilityLabel="Open Debts"
+          style={({ pressed }) => [styles.actionCard, pressed ? styles.actionCardPressed : null]}
+        >
+          <View style={styles.actionHeader}>
+            <Text style={styles.actionTitle}>Debts</Text>
+            <View style={styles.activeBadge}><Text style={styles.activeBadgeText}>Available</Text></View>
+          </View>
+          <Text style={styles.actionDescription}>Track outstanding balances and record repayments.</Text>
+        </Pressable>
         <Pressable
           onPress={() => router.push('/goals')}
           accessibilityRole="button"

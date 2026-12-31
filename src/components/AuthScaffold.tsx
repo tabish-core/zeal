@@ -41,7 +41,7 @@ export function AuthScaffold({
           <Text style={styles.wordmark}>ZEAL</Text>
           {showBack ? (
             <Pressable
-              onPress={() => router.back()}
+              onPress={() => router.replace('/(auth)/welcome')}
               accessibilityRole="button"
               accessibilityLabel="Go back"
               hitSlop={8}

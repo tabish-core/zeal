@@ -1,0 +1,29 @@
+import { router, useLocalSearchParams } from 'expo-router';
+
+import { DebtDetailScreen } from '@/components/DebtDetailScreen';
+import { useDebtMutations } from '@/hooks/useDebtMutations';
+import { useDebtQuery } from '@/hooks/useDebtQuery';
+import { useDebtRepaymentsQuery } from '@/hooks/useDebtRepaymentsQuery';
+
+export default function DebtDetailRoute() {
+  const { debtId } = useLocalSearchParams<{ debtId: string }>();
+  const query = useDebtQuery(debtId);
+  const extraRepaymentsQuery = useDebtRepaymentsQuery(debtId);
+  const mutations = useDebtMutations();
+  const updateError = mutations.update.error;
+  return <DebtDetailScreen
+    debtId={debtId}
+    query={query}
+    extraRepaymentsQuery={extraRepaymentsQuery}
+    onUpdateDebt={(input) => mutations.update.mutateAsync({ debtId, input }).then(() => undefined)}
+    onAddRepayment={(input) => mutations.repay.mutateAsync({ debtId, ...input }).then(() => undefined)}
+    onDeleteDebt={() => mutations.remove.mutateAsync(debtId).then(() => undefined)}
+    onDeleteRepayment={(repaymentId) => mutations.removeRepayment.mutateAsync({ debtId, repaymentId }).then(() => undefined)}
+    onBack={() => (router.canGoBack() ? router.back() : router.replace('/'))}
+    onDebtDeleted={() => router.replace('/debts')}
+    updatePending={mutations.update.isPending}
+    repaymentPending={mutations.repay.isPending}
+    deletePending={mutations.remove.isPending || mutations.removeRepayment.isPending}
+    updateError={updateError instanceof Error ? updateError.message : null}
+  />;
+}

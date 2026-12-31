@@ -81,6 +81,8 @@ async function getOrCreatePrivateBudgetId(
 }
 
 budgetsRouter.get('/:month', async (c) => {
+
+  console.log("something")
   const parsedMonth = monthParamSchema.safeParse(c.req.param('month'));
   if (!parsedMonth.success) {
     return fail(c, 400, 'INVALID_MONTH', 'Month must be in YYYY-MM format.');

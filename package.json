@@ -49,6 +49,7 @@
     "web": "expo start --web",
     "test": "vitest run",
     "lint": "expo lint"
+    
   },
   "private": true
 }

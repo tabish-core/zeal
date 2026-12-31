@@ -60,7 +60,7 @@ dashboardRouter.get('/', async (c) => {
       .eq('month', month),
     supabase
       .from('households')
-      .select('id, name, household_members!inner(role)')
+      .select('id, name, household_members!inner(user_id, role)')
       .order('created_at', { ascending: false }),
   ]);
 
@@ -183,11 +183,16 @@ dashboardRouter.get('/', async (c) => {
     aggregatePercentages.debt = 100 - aggregatePercentages.needs - aggregatePercentages.wants - aggregatePercentages.savings;
   }
 
-  const households = (householdResult.data ?? []).map((household) => ({
-    id: household.id,
-    name: household.name,
-    role: household.household_members[0]?.role,
-  }));
+  const households = (householdResult.data ?? [])
+    .flatMap((household) =>
+      household.household_members
+        .filter((member) => member.user_id === userId)
+        .map((member) => ({
+          id: household.id,
+          name: household.name,
+          role: member.role,
+        })),
+    );
 
   return ok(c, {
     month,
