@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
 
-import { calculateGoalProgress } from '../lib/goalProgress';
+import { presentGoal, type ContributionRow, type GoalRow } from '../lib/goalPresenter';
 import { fail, ok } from '../lib/response';
 import { logDbError } from '../lib/dbLog';
 import { getUserSupabase } from '../lib/supabase';
@@ -22,39 +22,6 @@ const updateGoalSchema = z.object(goalFields).partial().refine(
 const contributionSchema = z.object({
   amountPence: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
 });
-
-interface ContributionRow {
-  readonly id: string;
-  readonly amount_pence: number | string;
-  readonly created_at: string;
-}
-
-interface GoalRow {
-  readonly id: string;
-  readonly name: string;
-  readonly target_amount_pence: number | string;
-  readonly target_date: string;
-  readonly created_at: string;
-  readonly updated_at: string;
-}
-
-function presentGoal(goal: GoalRow, contributions: readonly ContributionRow[]) {
-  const targetAmountPence = Number(goal.target_amount_pence);
-  const progress = calculateGoalProgress(
-    targetAmountPence,
-    contributions.map((contribution) => Number(contribution.amount_pence)),
-  );
-  return {
-    id: goal.id,
-    name: goal.name,
-    targetAmountPence: progress.targetAmountPence,
-    targetDate: goal.target_date,
-    savedAmountPence: progress.savedAmountPence,
-    percentageComplete: progress.percentageComplete,
-    createdAt: goal.created_at,
-    updatedAt: goal.updated_at,
-  };
-}
 
 export const goalsRouter = new Hono<AuthEnv>();
 goalsRouter.use('*', requireAuth);
