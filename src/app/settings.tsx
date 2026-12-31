@@ -5,29 +5,28 @@ import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 import { InfoCard, ScreenContainer } from '@/components/ScreenContainer';
 import { borderWidth, palette, radii, spacing, touchTarget, typography } from '@/constants/theme';
 import { signOut } from '@/services/authService';
-import { clearAuth } from '@/store/authSlice';
-import { resetBudget } from '@/store/budgetSlice';
-import { useAppDispatch, useAppSelector } from '@/store/hooks';
+import { store } from '@/store';
+import { useAppSelector } from '@/store/hooks';
 
 export default function SettingsScreen() {
-  const dispatch = useAppDispatch();
-  const { displayName, email } = useAppSelector((state) => state.auth);
+  const { displayName, email, session } = useAppSelector((state) => state.auth);
   const [signingOut, setSigningOut] = useState(false);
 
   const performSignOut = async () => {
-    if (signingOut) return;
+    if (signingOut || !session || store.getState().auth.session !== session) return;
     setSigningOut(true);
-    const result = await signOut();
+    const result = await signOut(session);
     setSigningOut(false);
 
     if (result.error) {
-      Alert.alert('Sign out failed', result.error);
+      if (store.getState().auth.session === session) Alert.alert('Sign out failed', result.error);
       return;
     }
 
-    dispatch(clearAuth());
-    dispatch(resetBudget());
-    router.replace('/(auth)/welcome');
+    const current = store.getState().auth;
+    if (current.status === 'unauthenticated' && current.generation === session.generation + 1) {
+      router.replace('/(auth)/welcome');
+    }
   };
 
   const handleConfirmSignOut = () => {

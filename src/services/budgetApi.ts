@@ -2,13 +2,21 @@ import { apiFetch } from '@/services/apiClient';
 import { BUCKET_ORDER } from '@/services/budgetService';
 import { mapSnapshot, type ApiSnapshot, type BudgetRemoteSnapshot } from '@/services/budgetSnapshotMapper';
 import { getPublicConfig } from '@/services/env';
+import { runFinancialRequest } from '@/services/session';
+import type { AccountSession } from '@/store/authSlice';
 import type { BudgetBucket, BudgetPercentages, IncomeEntry, IncomeType, Pence, SubPot, YearMonth } from '@/types';
 
 export type { BudgetRemoteSnapshot } from '@/services/budgetSnapshotMapper';
 
-export async function fetchBudgetSnapshot(
+export function readBudgetSnapshot(month: YearMonth, session: AccountSession | null, signal?: AbortSignal) {
+  const { useMocks } = getPublicConfig();
+  return runFinancialRequest(session, useMocks, (token) => fetchBudgetSnapshot(month, token, signal), signal);
+}
+
+async function fetchBudgetSnapshot(
   month: YearMonth,
   accessToken: string | null,
+  signal?: AbortSignal,
 ): Promise<BudgetRemoteSnapshot> {
   const { useMocks } = getPublicConfig();
   if (useMocks) {
@@ -38,7 +46,7 @@ export async function fetchBudgetSnapshot(
   }
   const envelope = await apiFetch<{ ok: true; data: ApiSnapshot }>(
     `/v1/budgets/${encodeURIComponent(month)}`,
-    { method: 'GET', accessToken },
+    { method: 'GET', accessToken, signal },
   );
   return mapSnapshot(envelope.data);
 }

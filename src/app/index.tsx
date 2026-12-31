@@ -7,12 +7,15 @@ import { TransactionEntryModal } from '@/components/TransactionEntryModal';
 import { borderWidth, palette, radii, spacing, touchTarget, typography } from '@/constants/theme';
 import { useDashboardBudgetQuery } from '@/hooks/useDashboardBudgetQuery';
 import { formatGbp } from '@/services/moneyFormat';
-import { getAccessToken } from '@/services/session';
-import { createTransaction } from '@/services/transactionsApi';
+import { assertFinancialSession } from '@/services/session';
+import { createTransaction, writeTransaction, type CreateTransactionInput } from '@/services/transactionsApi';
 import { useTransactionsQuery } from '@/hooks/useTransactionsQuery';
 import { getCurrentUkMonth, shiftMonth, formatMonthLabel } from '@/services/date';
+import { selectFinancialSession } from '@/store/authSlice';
+import { useAppSelector } from '@/store/hooks';
 
 export default function HomeScreen() {
+  const session = useAppSelector(selectFinancialSession);
   const [month, setMonth] = useState(getCurrentUkMonth());
   const [modalVisible, setModalVisible] = useState(false);
 
@@ -23,10 +26,11 @@ export default function HomeScreen() {
   const budget = budgetQuery.data;
   const recent = transactionsQuery.data?.items ?? [];
 
-  const handleCreate = async (input: any) => {
-    const token = await getAccessToken();
-    await createTransaction(input, token);
+  const handleCreate = async (input: CreateTransactionInput) => {
+    await writeTransaction(session, (token) => createTransaction(input, token));
+    assertFinancialSession(session);
     await Promise.all([budgetQuery.refetch(), transactionsQuery.refetch()]);
+    assertFinancialSession(session);
   };
 
   return (
@@ -136,7 +140,7 @@ export default function HomeScreen() {
       <TransactionEntryModal
         visible={modalVisible}
         mode="create"
-        month={month}
+        subPots={budget?.subPots ?? []}
         initial={null}
         onClose={() => setModalVisible(false)}
         onSubmit={handleCreate}

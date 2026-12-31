@@ -1,5 +1,5 @@
 /* eslint-disable react-hooks/set-state-in-effect */
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Alert } from "react-native";
 
 import type {
@@ -19,12 +19,12 @@ import {
   createSubPotRemote,
   deleteIncomeEntryRemote,
   deleteSubPotRemote,
-  fetchBudgetSnapshot,
+  readBudgetSnapshot,
   saveBudgetSplitRemote,
   updateIncomeEntryRemote,
   updateSubPotRemote,
 } from "@/services/budgetApi";
-import { getAccessToken } from "@/services/session";
+import { assertFinancialSession, getAccessToken, isFinancialSessionCurrent } from "@/services/session";
 import {
   getCurrentUkMonth,
   formatMonthLabel,
@@ -49,6 +49,7 @@ import {
 } from "@/store/budgetSlice";
 import { getPublicConfig } from "@/services/env";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
+import { selectFinancialSession } from "@/store/authSlice";
 import type {
   BudgetBucket,
   BudgetPercentages,
@@ -89,6 +90,7 @@ const createIncomeRequestId = () =>
 
 export function useBudgetManagement() {
   const dispatch = useAppDispatch();
+  const session = useAppSelector(selectFinancialSession);
   const { incomeEntries, percentages, subPots, hydrated, recoveryError } =
     useAppSelector((state) => state.budget);
   const { apiBaseUrl, useMocks } = getPublicConfig();
@@ -105,9 +107,11 @@ export function useBudgetManagement() {
     Record<BudgetBucket, string>
   >(() => toInputStrings(percentages));
   const [subPotForm, setSubPotForm] = useState<SubPotFormState | null>(null);
+  const loadController = useRef<AbortController | null>(null);
 
   const loadRemote = useCallback(
     async (targetMonth: string) => {
+      if (!isFinancialSessionCurrent(session)) return;
       if (useMocks) {
         setRemoteLoading(false);
         setRemoteError(null);
@@ -118,11 +122,15 @@ export function useBudgetManagement() {
         setRemoteError("API base URL is not configured.");
         return;
       }
+      loadController.current?.abort();
+      const controller = new AbortController();
+      loadController.current = controller;
+      const canApply = () => !controller.signal.aborted && isFinancialSessionCurrent(session);
       setRemoteLoading(true);
       setRemoteError(null);
       try {
-        const token = await getAccessToken();
-        const snapshot = await fetchBudgetSnapshot(targetMonth as YearMonth, token);
+        const snapshot = await readBudgetSnapshot(targetMonth as YearMonth, session, controller.signal);
+        if (!canApply()) return;
         dispatch(
           hydrateBudget({
             version: 1,
@@ -132,18 +140,20 @@ export function useBudgetManagement() {
           }),
         );
       } catch (error) {
+        if (!canApply()) return;
         setRemoteError(
           error instanceof Error ? error.message : "Could not load budget.",
         );
       } finally {
-        setRemoteLoading(false);
+        if (canApply()) setRemoteLoading(false);
       }
     },
-    [apiBaseUrl, dispatch, useMocks],
+    [apiBaseUrl, dispatch, session, useMocks],
   );
 
   useEffect(() => {
     void loadRemote(month);
+    return () => loadController.current?.abort();
   }, [loadRemote, month]);
 
   useEffect(() => {
@@ -216,7 +226,7 @@ export function useBudgetManagement() {
   };
 
   const handleSaveIncomeForm = async () => {
-    if (!incomeForm || saving) return;
+    if (!incomeForm || saving || !isFinancialSessionCurrent(session)) return;
     const label = incomeForm.label.trim();
     if (!label) {
       setIncomeForm({
@@ -242,7 +252,8 @@ export function useBudgetManagement() {
     }
     try {
       if (isRemote) {
-        const token = await getAccessToken();
+        const token = await getAccessToken(session);
+        assertFinancialSession(session);
         if (incomeForm.editingId) {
           const updated = await updateIncomeEntryRemote(
             month as YearMonth,
@@ -254,6 +265,7 @@ export function useBudgetManagement() {
             },
             token,
           );
+          assertFinancialSession(session);
           dispatch(updateIncomeEntry(updated));
         } else {
           const created = await createIncomeEntryRemote(
@@ -266,6 +278,7 @@ export function useBudgetManagement() {
             },
             token,
           );
+          assertFinancialSession(session);
           dispatch(addIncomeEntry(created));
         }
       } else {
@@ -291,38 +304,45 @@ export function useBudgetManagement() {
       }
       setIncomeForm(null);
     } catch (err) {
+      if (!isFinancialSessionCurrent(session)) return;
       setSaveError(
         err instanceof Error ? err.message : "Could not save income.",
       );
     } finally {
-      setSaving(false);
+      if (isFinancialSessionCurrent(session)) setSaving(false);
     }
   };
 
   const handleDeleteIncome = (entry: IncomeEntry) => {
+    if (!isFinancialSessionCurrent(session)) return;
+    // Native alerts can outlive the protected screen during an account change.
     Alert.alert(
       "Remove income",
-      `Remove "${entry.label}" (${formatGbp(entry.amount)})?`,
+      "Remove this income entry?",
       [
         { text: "Cancel", style: "cancel" },
         {
           text: "Remove",
           style: "destructive",
           onPress: async () => {
+            if (!isFinancialSessionCurrent(session)) return;
             setSaving(true);
             setSaveError(null);
             try {
               if (isRemote) {
-                const token = await getAccessToken();
+                const token = await getAccessToken(session);
+                assertFinancialSession(session);
                 await deleteIncomeEntryRemote(month as YearMonth, entry.id, token);
               }
+              assertFinancialSession(session);
               dispatch(removeIncomeEntry(entry.id));
             } catch (err) {
+              if (!isFinancialSessionCurrent(session)) return;
               setSaveError(
                 err instanceof Error ? err.message : "Could not remove income.",
               );
             } finally {
-              setSaving(false);
+              if (isFinancialSessionCurrent(session)) setSaving(false);
             }
           },
         },
@@ -334,28 +354,32 @@ export function useBudgetManagement() {
     if (
       !percentageValidation.parsed ||
       percentageValidation.totalError ||
-      saving
+      saving ||
+      !isFinancialSessionCurrent(session)
     )
       return;
     setSaving(true);
     setSaveError(null);
     try {
       if (isRemote) {
-        const token = await getAccessToken();
+        const token = await getAccessToken(session);
+        assertFinancialSession(session);
         await saveBudgetSplitRemote(
           month as YearMonth,
           percentageValidation.parsed,
           token,
         );
       }
+      assertFinancialSession(session);
       dispatch(setPercentages(percentageValidation.parsed));
       setIsEditingSplit(false);
     } catch (err) {
+      if (!isFinancialSessionCurrent(session)) return;
       setSaveError(
         err instanceof Error ? err.message : "Could not save split.",
       );
     } finally {
-      setSaving(false);
+      if (isFinancialSessionCurrent(session)) setSaving(false);
     }
   };
 
@@ -373,7 +397,7 @@ export function useBudgetManagement() {
   };
 
   const handleSaveSubPotForm = async () => {
-    if (!subPotForm || saving) return;
+    if (!subPotForm || saving || !isFinancialSessionCurrent(session)) return;
     const name = subPotForm.name.trim();
     if (!name) {
       setSubPotForm({ ...subPotForm, error: "Enter a name for this sub-pot." });
@@ -392,7 +416,8 @@ export function useBudgetManagement() {
     setSaveError(null);
     try {
       if (isRemote) {
-        const token = await getAccessToken();
+        const token = await getAccessToken(session);
+        assertFinancialSession(session);
         if (subPotForm.editingId) {
           const updated = await updateSubPotRemote(
             month as YearMonth,
@@ -404,6 +429,7 @@ export function useBudgetManagement() {
             },
             token,
           );
+          assertFinancialSession(session);
           dispatch(
             updateSubPot({
               id: updated.id,
@@ -421,6 +447,7 @@ export function useBudgetManagement() {
             },
             token,
           );
+          assertFinancialSession(session);
           dispatch(addSubPot(created));
         }
       } else {
@@ -446,42 +473,48 @@ export function useBudgetManagement() {
       }
       setSubPotForm(null);
     } catch (err) {
+      if (!isFinancialSessionCurrent(session)) return;
       setSaveError(
         err instanceof Error ? err.message : "Could not save sub-pot.",
       );
     } finally {
-      setSaving(false);
+      if (isFinancialSessionCurrent(session)) setSaving(false);
     }
   };
 
   const handleDeleteSubPot = (pot: SubPot) => {
+    if (!isFinancialSessionCurrent(session)) return;
     if (!canDeleteSubPot(pot)) {
       Alert.alert(
         "Cannot delete sub-pot",
-        `"${pot.name}" has linked transactions and cannot be deleted.`,
+        "This sub-pot has linked transactions and cannot be deleted.",
       );
       return;
     }
-    Alert.alert("Delete sub-pot", `Delete "${pot.name}"?`, [
+    Alert.alert("Delete sub-pot", "Delete this sub-pot?", [
       { text: "Cancel", style: "cancel" },
       {
         text: "Delete",
         style: "destructive",
         onPress: async () => {
+          if (!isFinancialSessionCurrent(session)) return;
           setSaving(true);
           setSaveError(null);
           try {
             if (isRemote) {
-              const token = await getAccessToken();
+              const token = await getAccessToken(session);
+              assertFinancialSession(session);
               await deleteSubPotRemote(month as YearMonth, pot.id, token);
             }
+            assertFinancialSession(session);
             dispatch(removeSubPot(pot.id));
           } catch (err) {
+            if (!isFinancialSessionCurrent(session)) return;
             setSaveError(
               err instanceof Error ? err.message : "Could not delete sub-pot.",
             );
           } finally {
-            setSaving(false);
+            if (isFinancialSessionCurrent(session)) setSaving(false);
           }
         },
       },
@@ -573,7 +606,9 @@ export function useBudgetManagement() {
     recoveryError,
     remoteError,
     saveError,
-    recoverBudget: () => dispatch(resetBudget()),
+    recoverBudget: () => {
+      if (isFinancialSessionCurrent(session)) dispatch(resetBudget());
+    },
     retryBudget: () => void loadRemote(month),
     viewProps,
   };

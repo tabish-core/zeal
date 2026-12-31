@@ -10,16 +10,10 @@ import { Provider } from 'react-redux';
 import AppTabs from '@/components/app-tabs';
 import { palette } from '@/constants/theme';
 import { useBudgetHydration } from '@/hooks/useBudgetHydration';
-import { fetchUserProfile } from '@/services/authService';
+import { subscribeToAuth } from '@/services/authBootstrap';
 import { getSupabaseClient } from '@/services/supabase';
 import { store } from '@/store';
-import {
-  clearAuth,
-  setAuthenticated,
-  setConfigMissing,
-  setPasswordRecovery,
-} from '@/store/authSlice';
-import { resetBudget } from '@/store/budgetSlice';
+import { setConfigMissing } from '@/store/authSlice';
 import { useAppSelector } from '@/store/hooks';
 import { resolveAuthRedirect } from '@/utils/resolveAuthRedirect';
 
@@ -47,48 +41,7 @@ function AuthBootstrap() {
       return;
     }
 
-    let active = true;
-
-    const applySession = async (userId: string, email: string | null) => {
-  const profile = await fetchUserProfile(userId);
-
-  if (!active) return;
-
-  store.dispatch(
-    setAuthenticated({
-      userId,
-      email,
-      displayName: profile?.displayName ?? null,
-      onboardingComplete: Boolean(
-        profile?.displayName && profile.displayName.trim().length > 0
-      ),
-    }),
-  );
-};
-
-    const { data: listener } = supabase.auth.onAuthStateChange((event, session) => {
-      if (!active) return;
-      if (event === 'PASSWORD_RECOVERY') {
-        store.dispatch(setPasswordRecovery(true));
-        if (session?.user) {
-          void applySession(session.user.id, session.user.email ?? null);
-        }
-        return;
-      }
-      if (event === 'SIGNED_OUT' || !session?.user) {
-        store.dispatch(clearAuth());
-        if (event === 'SIGNED_OUT') {
-          store.dispatch(resetBudget());
-        }
-        return;
-      }
-      void applySession(session.user.id, session.user.email ?? null);
-    });
-
-    return () => {
-      active = false;
-      listener.subscription.unsubscribe();
-    };
+    return subscribeToAuth(supabase.auth, queryClient);
   }, []);
 
   return null;
@@ -97,7 +50,7 @@ function AuthBootstrap() {
 
 
 function RouteGuard() {
-  const { status, onboardingComplete, isPasswordRecovery } = useAppSelector((state) => state.auth);
+  const { status, onboardingComplete, isPasswordRecovery, session } = useAppSelector((state) => state.auth);
   const segments = useSegments();
 
   useEffect(() => {
@@ -115,6 +68,12 @@ function RouteGuard() {
     return <View style={styles.loadingScreen} />;
   }
 
+  if (isPasswordRecovery) {
+    return segments[0] === '(auth)' && segments[1] === 'reset-password'
+      ? <Stack screenOptions={{ headerShown: false }} />
+      : <Redirect href="/reset-password" />;
+  }
+
   if (status === 'unauthenticated') {
     const inAuth = segments[0] === '(auth)';
     const inWelcome = segments[0] === 'welcome';
@@ -124,7 +83,7 @@ function RouteGuard() {
     return <Redirect href="/sign-in" />;
   }
 
-  return <AppTabs />;
+  return <AppTabs key={session?.generation} />;
 }
 
 

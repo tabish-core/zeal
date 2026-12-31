@@ -1,15 +1,21 @@
 import { useInfiniteQuery } from '@tanstack/react-query';
 
+import { financialQueryKey } from '@/services/financialQueryKey';
+import { runFinancialRequest } from '@/services/session';
+import { selectFinancialSession } from '@/store/authSlice';
+import { useAppSelector } from '@/store/hooks';
 import { getPublicConfig } from '@/services/env';
-import { readTransactions, type TransactionFilters } from '@/services/transactionsApi';
+import { fetchTransactions, type TransactionFilters } from '@/services/transactionsApi';
 
 export function useTransactionsInfiniteQuery(filters: Omit<TransactionFilters, 'offset'>) {
-  const { useMocks, apiBaseUrl } = getPublicConfig();
-
+  const session = useAppSelector(selectFinancialSession);
+  const { useMocks } = getPublicConfig();
   return useInfiniteQuery({
-    queryKey: ['transactions-infinite', filters.month ?? 'all', filters.search ?? '', filters.bucket ?? 'all', filters.limit ?? 20],
+    queryKey: financialQueryKey(session, useMocks, 'transactions-infinite', filters.month ?? 'all', filters.search ?? '', filters.bucket ?? 'all', filters.limit ?? 20),
     initialPageParam: 0,
-    queryFn: ({ pageParam }) => readTransactions({ ...filters, offset: pageParam }, { useMocks, apiBaseUrl }),
+    enabled: Boolean(session),
+    queryFn: ({ pageParam, signal }) => runFinancialRequest(session, useMocks, (token) =>
+      fetchTransactions({ ...filters, offset: pageParam }, token, signal), signal),
     getNextPageParam: (lastPage) => {
       const nextOffset = lastPage.offset + lastPage.limit;
       return nextOffset < lastPage.total ? nextOffset : undefined;

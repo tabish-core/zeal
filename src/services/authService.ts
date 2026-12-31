@@ -1,7 +1,11 @@
 import * as Linking from 'expo-linking';
+import type { AuthError, SupabaseClient } from '@supabase/supabase-js';
 import { Platform } from 'react-native';
 
-import { getSupabaseClient } from '@/services/supabase';
+import { runProtectedAuthWrite } from '@/services/protectedAuthTransport';
+import { getSupabaseClient, persistAuthRecoveryStatus, runWithAuthSessionLock, supportsProtectedAuthWrites } from '@/services/supabase';
+import { store } from '@/store';
+import type { AccountSession } from '@/store/authSlice';
 
 export interface AuthResult<T = void> {
   readonly data: T | null;
@@ -89,13 +93,13 @@ export async function signUpWithEmail(email: string, password: string): Promise<
     return { data: null, error: NOT_CONFIGURED_MSG, code: 'NOT_CONFIGURED' };
   }
   try {
-    const { error } = await supabase.auth.signUp({
+    const { error } = await runWithAuthSessionLock(() => supabase.auth.signUp({
       email: email.trim().toLowerCase(),
       password,
       options: {
         emailRedirectTo: getRedirectUrl('/(auth)/sign-in'),
       },
-    });
+    }));
     if (error) {
       const mapped = mapAuthError(error.message);
       return { data: null, error: mapped.message, code: mapped.code };
@@ -143,10 +147,10 @@ export async function signInWithEmail(email: string, password: string): Promise<
     return { data: null, error: NOT_CONFIGURED_MSG, code: 'NOT_CONFIGURED' };
   }
   try {
-    const { error } = await supabase.auth.signInWithPassword({
+    const { error } = await runWithAuthSessionLock(() => supabase.auth.signInWithPassword({
       email: email.trim().toLowerCase(),
       password,
-    });
+    }));
     if (error) {
       const mapped = mapAuthError(error.message);
       return { data: null, error: mapped.message, code: mapped.code };
@@ -187,46 +191,61 @@ export async function sendPasswordResetEmail(email: string): Promise<AuthResult>
   }
 }
 
-export async function updatePassword(newPassword: string): Promise<AuthResult> {
+async function writeAuthSession(
+  operation: 'password' | 'signOut',
+  session: AccountSession,
+  write: (auth: SupabaseClient['auth']) => Promise<{ error: AuthError | null }>,
+): Promise<AuthResult> {
   const supabase = getSupabaseClient();
   if (!supabase) {
     return { data: null, error: NOT_CONFIGURED_MSG, code: 'NOT_CONFIGURED' };
   }
+  if (!supportsProtectedAuthWrites()) {
+    return { data: null, error: 'Open ZEAL in a browser that supports secure session changes.', code: 'UNKNOWN' };
+  }
+  const isCurrent = () => {
+    const auth = store.getState().auth;
+    return auth.session === session && auth.status === 'authenticated'
+      && (operation !== 'password' || auth.isPasswordRecovery);
+  };
+  const changed: AuthResult = { data: null, error: 'Your session changed. Please try again.', code: 'UNKNOWN' };
   try {
-    const { error } = await supabase.auth.updateUser({ password: newPassword });
+    if (!isCurrent()) return changed;
+    const { data, error: sessionError } = await supabase.auth.getSession();
+    if (!isCurrent() || sessionError || data.session?.user.id !== session.userId || !data.session.access_token) return changed;
+    const { error } = await runProtectedAuthWrite(
+      { operation, accessToken: data.session.access_token, isCurrent },
+      () => write(supabase.auth),
+    );
     if (error) {
       const mapped = mapAuthError(error.message);
       return { data: null, error: mapped.message, code: mapped.code };
+    }
+    if (operation === 'password') {
+      if (!isCurrent()) return changed;
+      const persisted = await persistAuthRecoveryStatus(data.session, 'completed');
+      if (!isCurrent()) return changed;
+      if (!persisted) {
+        return { data: null, error: 'Your password was updated, but ZEAL could not save recovery completion. Try again.', code: 'UNKNOWN' };
+      }
     }
     return { data: null, error: null };
   } catch {
     return {
       data: null,
-      error: 'Network error. Check your connection and try again.',
+      error: operation === 'password' ? 'Unable to update your password right now. Please try again.'
+        : 'Unable to sign out right now. Please try again.',
       code: 'NETWORK',
     };
   }
 }
 
-export async function signOut(): Promise<AuthResult> {
-  const supabase = getSupabaseClient();
-  if (!supabase) {
-    return { data: null, error: null };
-  }
-  try {
-    const { error } = await supabase.auth.signOut();
-    if (error) {
-      const mapped = mapAuthError(error.message);
-      return { data: null, error: mapped.message, code: mapped.code };
-    }
-    return { data: null, error: null };
-  } catch {
-    return {
-      data: null,
-      error: 'Unable to sign out right now. Please try again.',
-      code: 'NETWORK',
-    };
-  }
+export function updatePassword(session: AccountSession, newPassword: string): Promise<AuthResult> {
+  return writeAuthSession('password', session, (auth) => auth.updateUser({ password: newPassword }));
+}
+
+export function signOut(session: AccountSession): Promise<AuthResult> {
+  return writeAuthSession('signOut', session, (auth) => auth.signOut());
 }
 
 export async function fetchUserProfile(userId: string): Promise<UserProfile | null> {

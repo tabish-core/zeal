@@ -50,24 +50,28 @@ export interface RepaymentPage {
   readonly offset: number;
 }
 
-export const fetchDebts = (offset: number, token: string | null, limit = 50) =>
+export const fetchDebts = (offset: number, token: string | null, limit = 50, signal?: AbortSignal) =>
   apiFetchData<DebtPage>(`/v1/debts?limit=${limit}&offset=${offset}`, {
     accessToken: token,
+    signal,
   });
-export const fetchDebt = (debtId: string, token: string | null, limit = 50) =>
+export const fetchDebt = (debtId: string, token: string | null, limit = 50, signal?: AbortSignal) =>
   apiFetchData<DebtDetail>(`/v1/debts/${debtId}?limit=${limit}&offset=0`, {
     accessToken: token,
+    signal,
   });
 export const fetchRepayments = (
   debtId: string,
   offset: number,
   token: string | null,
   limit = 50,
+  signal?: AbortSignal,
 ) =>
   apiFetchData<RepaymentPage>(
     `/v1/debts/${debtId}/repayments?limit=${limit}&offset=${offset}`,
     {
       accessToken: token,
+      signal,
     },
   );
 export const createDebt = (input: DebtInput, token: string | null) =>

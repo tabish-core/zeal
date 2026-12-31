@@ -1,15 +1,18 @@
 import { useQuery } from '@tanstack/react-query';
 
-import { fetchBudgetSnapshot } from '@/services/budgetApi';
-import { getAccessToken } from '@/services/session';
+import { financialQueryKey } from '@/services/financialQueryKey';
+import { getPublicConfig } from '@/services/env';
+import { selectFinancialSession } from '@/store/authSlice';
+import { useAppSelector } from '@/store/hooks';
+import { readBudgetSnapshot } from '@/services/budgetApi';
 import type { YearMonth } from '@/types';
 
-export function useDashboardBudgetQuery(month: string) {
+export function useDashboardBudgetQuery(month: string, enabled = true) {
+  const session = useAppSelector(selectFinancialSession);
+  const { useMocks } = getPublicConfig();
   return useQuery({
-    queryKey: ['dashboard-budget', month],
-    queryFn: async () => {
-      const token = await getAccessToken();
-      return fetchBudgetSnapshot(month as YearMonth, token);
-    },
+    queryKey: financialQueryKey(session, useMocks, 'dashboard-budget', month),
+    enabled: enabled && Boolean(session),
+    queryFn: ({ signal }) => readBudgetSnapshot(month as YearMonth, session, signal),
   });
 }

@@ -6,13 +6,17 @@ import { InfoCard, ScreenContainer } from '@/components/ScreenContainer';
 import { TransactionEntryModal } from '@/components/TransactionEntryModal';
 import { borderWidth, palette, radii, spacing, touchTarget, typography } from '@/constants/theme';
 import { BUCKET_ORDER } from '@/services/budgetService';
-import { getAccessToken } from '@/services/session';
-import { createTransaction, deleteTransaction, updateTransaction, type TransactionItem } from '@/services/transactionsApi';
+import { assertFinancialSession } from '@/services/session';
+import { createTransaction, deleteTransaction, updateTransaction, writeTransaction, type CreateTransactionInput, type TransactionItem } from '@/services/transactionsApi';
+import { useDashboardBudgetQuery } from '@/hooks/useDashboardBudgetQuery';
 import { useTransactionsInfiniteQuery } from '@/hooks/useTransactionsInfiniteQuery';
 import { formatGbp } from '@/services/moneyFormat';
 import { getCurrentUkMonth, shiftMonth, formatMonthLabel } from '@/services/date';
+import { selectFinancialSession } from '@/store/authSlice';
+import { useAppSelector } from '@/store/hooks';
 
 export default function ActivityScreen() {
+  const session = useAppSelector(selectFinancialSession);
   const [month, setMonth] = useState<string | undefined>(getCurrentUkMonth());
   const [search, setSearch] = useState('');
   const [bucketFilter, setBucketFilter] = useState<string | undefined>(undefined);
@@ -26,26 +30,30 @@ export default function ActivityScreen() {
     limit: 20,
   };
   const query = useTransactionsInfiniteQuery(filters);
+  const budgetQuery = useDashboardBudgetQuery(month ?? getCurrentUkMonth(), modalVisible);
   const items = query.data?.pages.flatMap((page) => page.items) ?? [];
 
-  const handleCreate = async (input: any) => {
-    const token = await getAccessToken();
-    await createTransaction(input, token);
+  const refreshTransactions = async () => {
+    assertFinancialSession(session);
     await query.refetch();
+    assertFinancialSession(session);
   };
 
-  const handleUpdate = async (input: any) => {
+  const handleCreate = async (input: CreateTransactionInput) => {
+    await writeTransaction(session, (token) => createTransaction(input, token));
+    await refreshTransactions();
+  };
+
+  const handleUpdate = async (input: CreateTransactionInput) => {
     if (!editing) return;
-    const token = await getAccessToken();
-    await updateTransaction(editing.id, input, token);
-    await query.refetch();
+    await writeTransaction(session, (token) => updateTransaction(editing.id, input, token));
+    await refreshTransactions();
   };
 
   const handleDelete = async () => {
     if (!editing) return;
-    const token = await getAccessToken();
-    await deleteTransaction(editing.id, token);
-    await query.refetch();
+    await writeTransaction(session, (token) => deleteTransaction(editing.id, token));
+    await refreshTransactions();
   };
 
   return (
@@ -148,7 +156,7 @@ export default function ActivityScreen() {
       <TransactionEntryModal
         visible={modalVisible}
         mode={editing ? 'edit' : 'create'}
-        month={month ?? getCurrentUkMonth()}
+        subPots={budgetQuery.data?.subPots ?? []}
         initial={editing}
         onClose={() => { setModalVisible(false); setEditing(null); }}
         onDelete={editing ? handleDelete : undefined}

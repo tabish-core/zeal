@@ -1,6 +1,9 @@
 import type { Goal, GoalContribution, GoalDetail, GoalInput } from '@/services/goalsApi';
 
 const goals = new Map<string, GoalDetail>();
+export function resetMockGoals() {
+  goals.clear();
+}
 let sequence = 0;
 const nextId = () => `mock-goal-${Date.now()}-${++sequence}`;
 

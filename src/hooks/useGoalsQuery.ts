@@ -1,19 +1,20 @@
 import { useQuery } from '@tanstack/react-query';
 
-import { ApiError } from '@/services/apiClient';
+import { financialQueryKey } from '@/services/financialQueryKey';
+import { runFinancialRequest } from '@/services/session';
+import { selectFinancialSession } from '@/store/authSlice';
+import { useAppSelector } from '@/store/hooks';
 import { getPublicConfig } from '@/services/env';
-import { getAccessToken } from '@/services/session';
 import { fetchGoals } from '@/services/goalsApi';
 import { listMockGoals } from '@/mocks/goals';
 
 export function useGoalsQuery() {
-  const { useMocks, apiBaseUrl } = getPublicConfig();
+  const session = useAppSelector(selectFinancialSession);
+  const { useMocks } = getPublicConfig();
   return useQuery({
-    queryKey: ['goals'],
-    queryFn: async () => {
-      if (useMocks) return listMockGoals();
-      if (!apiBaseUrl) throw new ApiError('API base URL is not configured.', 0);
-      return fetchGoals(await getAccessToken());
-    },
+    queryKey: financialQueryKey(session, useMocks, 'goals'),
+    enabled: Boolean(session),
+    queryFn: ({ signal }) => runFinancialRequest(session, useMocks, (token) =>
+      useMocks ? listMockGoals() : fetchGoals(token, signal), signal),
   });
 }

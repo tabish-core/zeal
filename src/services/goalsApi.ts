@@ -27,10 +27,10 @@ export interface GoalInput {
   readonly targetDate: string;
 }
 
-export const fetchGoals = (token: string | null) =>
-  apiFetchData<Goal[]>('/v1/goals', { accessToken: token });
-export const fetchGoal = (goalId: string, token: string | null) =>
-  apiFetchData<GoalDetail>(`/v1/goals/${goalId}`, { accessToken: token });
+export const fetchGoals = (token: string | null, signal?: AbortSignal) =>
+  apiFetchData<Goal[]>('/v1/goals', { accessToken: token, signal });
+export const fetchGoal = (goalId: string, token: string | null, signal?: AbortSignal) =>
+  apiFetchData<GoalDetail>(`/v1/goals/${goalId}`, { accessToken: token, signal });
 export const createGoal = (input: GoalInput, token: string | null) =>
   apiFetchData<Goal>('/v1/goals', { method: 'POST', body: input, accessToken: token });
 export const updateGoal = (goalId: string, input: Partial<GoalInput>, token: string | null) =>

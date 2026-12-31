@@ -1,6 +1,9 @@
 import type { Debt, DebtDetail, DebtInput, Repayment } from '@/services/debtsApi';
 
 const records = new Map<string, DebtDetail>();
+export function resetMockDebts() {
+  records.clear();
+}
 let sequence = 0;
 const id = () => `mock-debt-${Date.now()}-${++sequence}`;
 

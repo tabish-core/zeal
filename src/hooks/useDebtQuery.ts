@@ -1,20 +1,20 @@
 import { useQuery } from '@tanstack/react-query';
 
-import { ApiError } from '@/services/apiClient';
+import { financialQueryKey } from '@/services/financialQueryKey';
+import { runFinancialRequest } from '@/services/session';
+import { selectFinancialSession } from '@/store/authSlice';
+import { useAppSelector } from '@/store/hooks';
 import { getPublicConfig } from '@/services/env';
-import { getAccessToken } from '@/services/session';
 import { fetchDebt } from '@/services/debtsApi';
 import { getMockDebt } from '@/mocks/debts';
 
 export function useDebtQuery(debtId: string) {
-  const { useMocks, apiBaseUrl } = getPublicConfig();
+  const session = useAppSelector(selectFinancialSession);
+  const { useMocks } = getPublicConfig();
   return useQuery({
-    queryKey: ['debts', debtId],
-    queryFn: async () => {
-      if (useMocks) return getMockDebt(debtId);
-      if (!apiBaseUrl) throw new ApiError('API base URL is not configured.', 0);
-      return fetchDebt(debtId, await getAccessToken());
-    },
-    enabled: debtId.length > 0,
+    queryKey: financialQueryKey(session, useMocks, 'debts', debtId),
+    enabled: Boolean(session) && debtId.length > 0,
+    queryFn: ({ signal }) => runFinancialRequest(session, useMocks, (token) =>
+      useMocks ? getMockDebt(debtId) : fetchDebt(debtId, token, 50, signal), signal),
   });
 }

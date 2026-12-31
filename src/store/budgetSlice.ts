@@ -4,6 +4,7 @@ import { BUDGET_PERCENTAGE_TOTAL, DEFAULT_BUDGET_PERCENTAGES } from '@/constants
 import { BUCKET_ORDER, canDeleteSubPot } from '@/services/budgetService';
 import { MAX_SAFE_INCOME_PENCE } from '@/services/budgetSplitResolver';
 import type { BudgetPercentages, IncomeEntry, Pence, SubPot } from '@/types';
+import { beginSession, clearAuth, setConfigMissing, suspendSession } from '@/store/authSlice';
 
 export interface BudgetDataSnapshot {
   readonly version: 1;
@@ -106,6 +107,13 @@ const budgetSlice = createSlice({
       state.hydrated = true;
       state.recoveryError = null;
     },
+  },
+  extraReducers: (builder) => {
+    builder
+      .addCase(beginSession, () => initialState)
+      .addCase(clearAuth, () => initialState)
+      .addCase(suspendSession, () => initialState)
+      .addCase(setConfigMissing, () => initialState);
   },
 });
 

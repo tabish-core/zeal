@@ -2,6 +2,11 @@ import { createSlice, type PayloadAction } from '@reduxjs/toolkit';
 
 export type AuthStatus = 'loading' | 'unauthenticated' | 'authenticated';
 
+export interface AccountSession {
+  readonly userId: string;
+  readonly generation: number;
+}
+
 export interface AuthState {
   status: AuthStatus;
   userId: string | null;
@@ -10,6 +15,8 @@ export interface AuthState {
   onboardingComplete: boolean;
   configMissing: boolean;
   isPasswordRecovery: boolean;
+  session: AccountSession | null;
+  generation: number;
 }
 
 const initialState: AuthState = {
@@ -20,6 +27,8 @@ const initialState: AuthState = {
   onboardingComplete: false,
   configMissing: false,
   isPasswordRecovery: false,
+  session: null,
+  generation: 0,
 };
 
 const authSlice = createSlice({
@@ -27,8 +36,32 @@ const authSlice = createSlice({
   initialState,
   reducers: {
     setConfigMissing(state) {
-      state.status = 'unauthenticated';
-      state.configMissing = true;
+      return { ...initialState, status: 'unauthenticated', configMissing: true, generation: state.generation + 1 };
+    },
+    beginSession(state, action: PayloadAction<{ userId: string; recovery: boolean; verifyRecovery?: boolean }>) {
+      const { userId, recovery, verifyRecovery } = action.payload;
+      const generation = state.generation + 1;
+      const session = { userId, generation };
+      if (state.session?.userId === userId && !verifyRecovery) {
+        state.session = session;
+        state.generation = generation;
+        state.isPasswordRecovery = recovery;
+        return;
+      }
+      return { ...initialState, session, generation, isPasswordRecovery: recovery };
+    },
+    setSessionEmail(state, action: PayloadAction<string | null>) {
+      state.email = action.payload;
+    },
+    suspendSession(state) {
+      if (!state.session) return;
+      const generation = state.generation + 1;
+      return {
+        ...initialState,
+        generation,
+        session: { userId: state.session.userId, generation },
+        isPasswordRecovery: state.isPasswordRecovery,
+      };
     },
     setAuthenticated(
       state,
@@ -54,18 +87,16 @@ const authSlice = createSlice({
       state.isPasswordRecovery = action.payload;
     },
     clearAuth(state) {
-      state.status = 'unauthenticated';
-      state.userId = null;
-      state.email = null;
-      state.displayName = null;
-      state.onboardingComplete = false;
-      state.isPasswordRecovery = false;
+      return { ...initialState, status: 'unauthenticated', generation: state.generation + 1 };
     },
   },
 });
 
 export const {
   setConfigMissing,
+  beginSession,
+  setSessionEmail,
+  suspendSession,
   setAuthenticated,
   setOnboardingComplete,
   setPasswordRecovery,
@@ -73,4 +104,8 @@ export const {
 } = authSlice.actions;
 
 export const authReducer = authSlice.reducer;
+
+export function selectFinancialSession({ auth }: { auth: AuthState }): AccountSession | null {
+  return auth.status === 'authenticated' && !auth.isPasswordRecovery ? auth.session : null;
+}
 

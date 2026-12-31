@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import type { ComponentRef } from 'react';
 import { Alert, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import {
@@ -9,21 +9,19 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { borderWidth, palette, radii, spacing, touchTarget, typography } from '@/constants/theme';
 import { BUCKET_ORDER } from '@/services/budgetService';
-import { getAccessToken } from '@/services/session';
-import { fetchBudgetSnapshot } from '@/services/budgetApi';
 import { parseSignedGbpToPence } from '@/services/moneyFormat';
 import { todayUkDate } from '@/services/date';
-import type { BudgetBucket, Pence, SubPot } from '@/types';
-import type { TransactionItem } from '@/services/transactionsApi';
+import type { BudgetBucket, ISODate, SubPot } from '@/types';
+import type { CreateTransactionInput, TransactionItem } from '@/services/transactionsApi';
 
 interface Props {
   visible: boolean;
   mode: 'create' | 'edit';
-  month: string;
+  subPots: readonly SubPot[];
   initial: TransactionItem | null;
   onClose: () => void;
   onDelete?: () => Promise<void>;
-  onSubmit: (input: { description: string; amountPence: Pence; transactionDate: string; bucket: BudgetBucket | null; subPotId: string | null }) => Promise<void>;
+  onSubmit: (input: CreateTransactionInput) => Promise<void>;
 }
 
 export function TransactionEntryModal(props: Props) {
@@ -57,7 +55,7 @@ export function TransactionEntryModal(props: Props) {
   );
 }
 
-function TransactionEntryForm({ mode, month, initial, onClose, onDelete, onSubmit }: Props) {
+function TransactionEntryForm({ mode, subPots, initial, onClose, onDelete, onSubmit }: Props) {
   const insets = useSafeAreaInsets();
   const descriptionRef = useRef<ComponentRef<typeof TextInput>>(null);
   const amountRef = useRef<ComponentRef<typeof TextInput>>(null);
@@ -68,29 +66,8 @@ function TransactionEntryForm({ mode, month, initial, onClose, onDelete, onSubmi
   const [dateInput, setDateInput] = useState(initial?.transactionDate ?? todayUkDate());
   const [bucket, setBucket] = useState<BudgetBucket | null>(initial?.bucket ?? null);
   const [subPotId, setSubPotId] = useState<string | null>(initial?.subPotId ?? null);
-  const [subPots, setSubPots] = useState<readonly SubPot[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
-
-  useEffect(() => {
-    let cancelled = false;
-    void (async () => {
-      try {
-        const token = await getAccessToken();
-        const snapshot = await fetchBudgetSnapshot(month as any, token);
-        if (!cancelled) {
-          setSubPots(snapshot.subPots);
-        }
-      } catch {
-        if (!cancelled) {
-          setSubPots([]);
-        }
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [month]);
 
   const availableSubPots = subPots.filter((pot) => pot.bucket === bucket);
 
@@ -116,7 +93,7 @@ function TransactionEntryForm({ mode, month, initial, onClose, onDelete, onSubmi
       await onSubmit({
         description: trimmedDescription,
         amountPence: pence,
-        transactionDate: dateInput,
+        transactionDate: dateInput as ISODate,
         bucket,
         subPotId: subPotId && availableSubPots.some((pot) => pot.id === subPotId) ? subPotId : null,
       });

@@ -4,8 +4,12 @@ import { DebtDetailScreen } from '@/components/DebtDetailScreen';
 import { useDebtMutations } from '@/hooks/useDebtMutations';
 import { useDebtQuery } from '@/hooks/useDebtQuery';
 import { useDebtRepaymentsQuery } from '@/hooks/useDebtRepaymentsQuery';
+import { isFinancialSessionCurrent } from '@/services/session';
+import { selectFinancialSession } from '@/store/authSlice';
+import { useAppSelector } from '@/store/hooks';
 
 export default function DebtDetailRoute() {
+  const session = useAppSelector(selectFinancialSession);
   const { debtId } = useLocalSearchParams<{ debtId: string }>();
   const query = useDebtQuery(debtId);
   const extraRepaymentsQuery = useDebtRepaymentsQuery(debtId);
@@ -20,7 +24,9 @@ export default function DebtDetailRoute() {
     onDeleteDebt={() => mutations.remove.mutateAsync(debtId).then(() => undefined)}
     onDeleteRepayment={(repaymentId) => mutations.removeRepayment.mutateAsync({ debtId, repaymentId }).then(() => undefined)}
     onBack={() => (router.canGoBack() ? router.back() : router.replace('/'))}
-    onDebtDeleted={() => router.replace('/debts')}
+    onDebtDeleted={() => {
+      if (isFinancialSessionCurrent(session)) router.replace('/debts');
+    }}
     updatePending={mutations.update.isPending}
     repaymentPending={mutations.repay.isPending}
     deletePending={mutations.remove.isPending || mutations.removeRepayment.isPending}

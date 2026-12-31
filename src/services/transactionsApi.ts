@@ -1,6 +1,7 @@
 import { ApiError, apiFetch } from '@/services/apiClient';
-import { getPublicConfig, type PublicAppConfig } from '@/services/env';
-import { getAccessToken } from '@/services/session';
+import { getPublicConfig } from '@/services/env';
+import { runFinancialRequest } from '@/services/session';
+import type { AccountSession } from '@/store/authSlice';
 import type { BudgetBucket, ISODate, ISOTimestamp, Pence, YearMonth } from '@/types';
 
 export interface TransactionItem {
@@ -38,23 +39,17 @@ export interface CreateTransactionInput {
   readonly subPotId?: string | null;
 }
 
-export async function readTransactions(
-  filters: TransactionFilters,
-  { useMocks, apiBaseUrl }: Pick<PublicAppConfig, 'useMocks' | 'apiBaseUrl'>,
-): Promise<TransactionPage> {
-  if (useMocks) {
-    return { items: [], total: 0, limit: filters.limit ?? 20, offset: filters.offset ?? 0 };
+export function writeTransaction<T>(session: AccountSession | null, request: (token: string | null) => Promise<T>) {
+  if (getPublicConfig().useMocks) {
+    throw new ApiError('Transaction changes are unavailable in mock mode.', 0);
   }
-  if (!apiBaseUrl) {
-    throw new ApiError('API base URL is not configured.', 0);
-  }
-  const accessToken = await getAccessToken();
-  return fetchTransactions(filters, accessToken);
+  return runFinancialRequest(session, false, request);
 }
 
 export async function fetchTransactions(
   filters: TransactionFilters,
   accessToken: string | null,
+  signal?: AbortSignal,
 ): Promise<TransactionPage> {
   const { useMocks } = getPublicConfig();
   if (useMocks) {
@@ -69,7 +64,7 @@ export async function fetchTransactions(
 
   const envelope = await apiFetch<{ ok: true; data: TransactionPage }>(
     `/v1/transactions?${params.toString()}`,
-    { method: 'GET', accessToken },
+    { method: 'GET', accessToken, signal },
   );
   
   return envelope.data;

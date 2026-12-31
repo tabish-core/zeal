@@ -11,11 +11,15 @@ import { useGoalQuery } from '@/hooks/useGoalQuery';
 import { useGoalMutations } from '@/hooks/useGoalMutations';
 import { ApiError } from '@/services/apiClient';
 import { formatGbp, parseGbpToPence } from '@/services/moneyFormat';
+import { isFinancialSessionCurrent } from '@/services/session';
 import type { GoalContribution } from '@/services/goalsApi';
+import { selectFinancialSession } from '@/store/authSlice';
+import { useAppSelector } from '@/store/hooks';
 
 interface DeleteTarget { readonly kind: 'goal' | 'contribution'; readonly contribution?: GoalContribution }
 
 export function GoalDetailScreen({ goalId }: { goalId: string }) {
+  const session = useAppSelector(selectFinancialSession);
   const insets = useSafeAreaInsets();
   const query = useGoalQuery(goalId);
   const actions = useGoalMutations();
@@ -45,7 +49,7 @@ export function GoalDetailScreen({ goalId }: { goalId: string }) {
       if (deleteTarget.kind === 'goal') {
         await actions.remove.mutateAsync(goalId);
         setDeleteTarget(null);
-        router.replace('/goals');
+        if (isFinancialSessionCurrent(session)) router.replace('/goals');
       } else if (deleteTarget.contribution) {
         await actions.removeContribution.mutateAsync({ goalId, contributionId: deleteTarget.contribution.id });
         setDeleteTarget(null);

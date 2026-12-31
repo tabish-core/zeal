@@ -1,8 +1,10 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 
-import { ApiError } from '@/services/apiClient';
 import { getPublicConfig } from '@/services/env';
-import { getAccessToken } from '@/services/session';
+import { financialQueryKey } from '@/services/financialQueryKey';
+import { isFinancialSessionCurrent, runFinancialRequest } from '@/services/session';
+import { selectFinancialSession } from '@/store/authSlice';
+import { useAppSelector } from '@/store/hooks';
 import {
   createContribution,
   createGoal,
@@ -19,53 +21,54 @@ import {
   updateMockGoal,
 } from '@/mocks/goals';
 
-async function tokenForRequest(): Promise<string | null> {
-  const { useMocks, apiBaseUrl } = getPublicConfig();
-  if (!useMocks && !apiBaseUrl) throw new ApiError('API base URL is not configured.', 0);
-  return useMocks ? null : getAccessToken();
-}
-
 export function useGoalMutations() {
   const client = useQueryClient();
-  const invalidate = async (goalId?: string) => {
-    await Promise.all([
-      client.invalidateQueries({ queryKey: ['goals'] }),
-      ...(goalId ? [client.invalidateQueries({ queryKey: ['goals', goalId] })] : []),
-    ]);
+  const session = useAppSelector(selectFinancialSession);
+  const { useMocks } = getPublicConfig();
+  const queryKey = financialQueryKey(session, useMocks, 'goals');
+  const invalidate = () => {
+    if (!isFinancialSessionCurrent(session)) return;
+    return client.invalidateQueries({ queryKey });
   };
+
   const create = useMutation({
-    mutationFn: async (input: GoalInput) => getPublicConfig().useMocks
-      ? createMockGoal(input)
-      : createGoal(input, await tokenForRequest()),
+    mutationKey: [...queryKey, 'create'],
+    networkMode: 'always',
+    mutationFn: (input: GoalInput) => runFinancialRequest(session, useMocks, (token) =>
+      useMocks ? createMockGoal(input) : createGoal(input, token)),
     onSuccess: () => invalidate(),
   });
   const update = useMutation({
-    mutationFn: async ({ goalId, input }: { goalId: string; input: Partial<GoalInput> }) => getPublicConfig().useMocks
-      ? updateMockGoal(goalId, input)
-      : updateGoal(goalId, input, await tokenForRequest()),
-    onSuccess: (_data, variables) => invalidate(variables.goalId),
+    mutationKey: [...queryKey, 'update'],
+    networkMode: 'always',
+    mutationFn: ({ goalId, input }: { goalId: string; input: Partial<GoalInput> }) => runFinancialRequest(session, useMocks, (token) =>
+      useMocks ? updateMockGoal(goalId, input) : updateGoal(goalId, input, token)),
+    onSuccess: () => invalidate(),
   });
   const remove = useMutation({
-    mutationFn: async (goalId: string) => {
-      if (getPublicConfig().useMocks) deleteMockGoal(goalId);
-      else await deleteGoal(goalId, await tokenForRequest());
-      return goalId;
-    },
-    onSuccess: (_data, goalId) => invalidate(goalId),
+    mutationKey: [...queryKey, 'remove'],
+    networkMode: 'always',
+    mutationFn: (goalId: string) => runFinancialRequest(session, useMocks, async (token) => {
+      if (useMocks) deleteMockGoal(goalId);
+      else await deleteGoal(goalId, token);
+    }),
+    onSuccess: () => invalidate(),
   });
   const contribute = useMutation({
-    mutationFn: async ({ goalId, amountPence }: { goalId: string; amountPence: number }) => getPublicConfig().useMocks
-      ? addMockContribution(goalId, amountPence)
-      : createContribution(goalId, amountPence, await tokenForRequest()),
-    onSuccess: (_data, variables) => invalidate(variables.goalId),
+    mutationKey: [...queryKey, 'contribute'],
+    networkMode: 'always',
+    mutationFn: ({ goalId, amountPence }: { goalId: string; amountPence: number }) => runFinancialRequest(session, useMocks, (token) =>
+      useMocks ? addMockContribution(goalId, amountPence) : createContribution(goalId, amountPence, token)),
+    onSuccess: () => invalidate(),
   });
   const removeContribution = useMutation({
-    mutationFn: async ({ goalId, contributionId }: { goalId: string; contributionId: string }) => {
-      if (getPublicConfig().useMocks) removeMockContribution(goalId, contributionId);
-      else await deleteContribution(goalId, contributionId, await tokenForRequest());
-      return goalId;
-    },
-    onSuccess: (_data, variables) => invalidate(variables.goalId),
+    mutationKey: [...queryKey, 'removeContribution'],
+    networkMode: 'always',
+    mutationFn: ({ goalId, contributionId }: { goalId: string; contributionId: string }) => runFinancialRequest(session, useMocks, async (token) => {
+      if (useMocks) removeMockContribution(goalId, contributionId);
+      else await deleteContribution(goalId, contributionId, token);
+    }),
+    onSuccess: () => invalidate(),
   });
 
   return { create, update, remove, contribute, removeContribution };

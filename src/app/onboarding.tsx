@@ -6,7 +6,8 @@ import { AuthField } from '@/components/AuthField';
 import { AuthScaffold } from '@/components/AuthScaffold';
 import { borderWidth, palette, radii, spacing, touchTarget, typography } from '@/constants/theme';
 import { completeOnboardingProfile } from '@/services/authService';
-import { setOnboardingComplete } from '@/store/authSlice';
+import { isFinancialSessionCurrent } from '@/services/session';
+import { selectFinancialSession, setOnboardingComplete } from '@/store/authSlice';
 import { useAppDispatch, useAppSelector } from '@/store/hooks';
 
 const BUCKETS = [
@@ -18,13 +19,13 @@ const BUCKETS = [
 
 export default function OnboardingScreen() {
   const dispatch = useAppDispatch();
-  const userId = useAppSelector((state) => state.auth.userId);
+  const session = useAppSelector(selectFinancialSession);
   const [displayName, setDisplayName] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   const handleContinue = async () => {
-    if (submitting || !userId) return;
+    if (submitting || !isFinancialSessionCurrent(session)) return;
     const trimmed = displayName.trim();
     if (!trimmed) {
       setError('Enter your display name to continue.');
@@ -33,7 +34,8 @@ export default function OnboardingScreen() {
 
     setSubmitting(true);
     setError(null);
-    const result = await completeOnboardingProfile(userId, trimmed);
+    const result = await completeOnboardingProfile(session.userId, trimmed);
+    if (!isFinancialSessionCurrent(session)) return;
     setSubmitting(false);
 
     if (result.error) {
