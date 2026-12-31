@@ -6,8 +6,6 @@ import { store } from '@/store';
 import { selectFinancialSession, type AccountSession } from '@/store/authSlice';
 import { hydrateBudget, setHydrationFailed, type BudgetDataSnapshot, type BudgetState } from '@/store/budgetSlice';
 
-export { parsePersistedBudget };
-
 const blockedSnapshots = new Set<string>();
 
 function storageKey(userId: string, useMocks: boolean) {

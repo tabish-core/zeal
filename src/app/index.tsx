@@ -95,7 +95,7 @@ export default function HomeScreen() {
 
           <View style={styles.section}>
             <Text style={styles.sectionTitle}>Buckets</Text>
-            {budget.bucketSummaries.map((b: any) => (
+            {budget.bucketSummaries.map((b) => (
                 <View key={b.bucket} style={styles.bucketRow}>
                   <View style={styles.bucketMain}>
                     <Text style={styles.bucketName}>{b.bucket}</Text>
@@ -130,7 +130,7 @@ export default function HomeScreen() {
                 <Text style={styles.transactionMeta}>{item.transactionDate}{item.bucket ? ` · ${item.bucket}` : ''}</Text>
               </View>
               <Text style={[styles.transactionAmount, { color: item.amountPence < 0 ? palette.success : palette.textPrimary }]}>
-                {formatGbp(item.amountPence as any)}
+                {formatGbp(item.amountPence)}
               </Text>
             </View>
           ))

@@ -6,23 +6,10 @@
  */
 
 /**
- * Supported currency code for Phase 1.
- */
-export type CurrencyCode = 'GBP';
-
-/**
  * Monetary amount represented as an integer number of pence (never float).
  * Example: £12.34 is represented as `1234`.
  */
 export type Pence = number & { readonly __brand: 'Pence' };
-
-/**
- * Explicit currency-tagged monetary value.
- */
-export interface Money {
-  readonly amount: Pence;
-  readonly currency: CurrencyCode;
-}
 
 /**
  * Calendar date in ISO-8601 format (`YYYY-MM-DD`).

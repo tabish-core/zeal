@@ -102,8 +102,3 @@ export function getSupabaseClient(): SupabaseClient | null {
 
   return client;
 }
-
-export function isSupabaseConfigured(): boolean {
-  return getSupabaseClient() !== null;
-}
-

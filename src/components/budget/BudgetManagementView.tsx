@@ -2,13 +2,9 @@ import { Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
-  borderWidth,
   palette,
-  radii,
   spacing,
   tabularNums,
-  touchTarget,
-  typography,
 } from '@/constants/theme';
 import { BUCKET_ORDER, type PercentageValidation, type SubPotSummary } from '@/services/budgetService';
 import type { BudgetSplitResult } from '@/services/budgetSplitResolver';

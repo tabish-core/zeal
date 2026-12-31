@@ -7,7 +7,7 @@ import { TransactionEntryModal } from '@/components/TransactionEntryModal';
 import { borderWidth, palette, radii, spacing, touchTarget, typography } from '@/constants/theme';
 import { BUCKET_ORDER } from '@/services/budgetService';
 import { useRefreshTransactionTotals } from '@/hooks/useRefreshTransactionTotals';
-import { createTransaction, deleteTransaction, updateTransaction, writeTransaction, type CreateTransactionInput, type TransactionItem } from '@/services/transactionsApi';
+import { createTransaction, deleteTransaction, updateTransaction, writeTransaction, type CreateTransactionInput, type TransactionFilters, type TransactionItem } from '@/services/transactionsApi';
 import { useDashboardBudgetQuery } from '@/hooks/useDashboardBudgetQuery';
 import { useTransactionsInfiniteQuery } from '@/hooks/useTransactionsInfiniteQuery';
 import { formatGbp } from '@/services/moneyFormat';
@@ -20,7 +20,7 @@ export default function ActivityScreen() {
   const refreshTransactionTotals = useRefreshTransactionTotals();
   const [month, setMonth] = useState<string | undefined>(getCurrentUkMonth());
   const [search, setSearch] = useState('');
-  const [bucketFilter, setBucketFilter] = useState<string | undefined>(undefined);
+  const [bucketFilter, setBucketFilter] = useState<TransactionFilters['bucket']>(undefined);
   const [modalVisible, setModalVisible] = useState(false);
   const [transactionDate, setTransactionDate] = useState(todayUkDate);
   const [editing, setEditing] = useState<TransactionItem | null>(null);
@@ -28,7 +28,7 @@ export default function ActivityScreen() {
   const filters = {
     month: month as any,
     search: search || undefined,
-    bucket: (bucketFilter as any) || undefined,
+    bucket: bucketFilter,
     limit: 20,
   };
   const query = useTransactionsInfiniteQuery(filters);
@@ -134,7 +134,7 @@ export default function ActivityScreen() {
                 <Text style={styles.rowMeta}>{item.transactionDate}{item.bucket ? ` · ${item.bucket}` : ''}</Text>
               </View>
               <Text style={[styles.rowAmount, { color: item.amountPence < 0 ? palette.success : palette.textPrimary }]}>
-                {formatGbp(item.amountPence as any)}
+                {formatGbp(item.amountPence)}
               </Text>
             </Pressable>
           )}

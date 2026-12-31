@@ -132,7 +132,6 @@ export default function AppTabs() {
           tabBarStyle: { display: 'none' },
         }}
       />
-      <Tabs.Screen name="explore" options={{ href: null }} />
     </Tabs>
   );
 }

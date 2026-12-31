@@ -2,9 +2,8 @@
  * ZEAL Design System Tokens
  * Source of truth: docs/DESIGN.md
  *
- * Legacy starter exports (`Colors`, `Fonts`, `Spacing`, `BottomTabInset`,
- * `MaxContentWidth`) are preserved temporarily so the initial Expo scaffold
- * continues to typecheck cleanly until starter screens are replaced.
+ * Legacy starter exports (`Colors`, `Fonts`, `Spacing`, `MaxContentWidth`)
+ * remain in use by the web tab bar and its shared components.
  */
 
 import '@/global.css';
@@ -38,8 +37,6 @@ export const palette = {
   dangerSubtle: '#FBECEC',
 } as const;
 
-export type PaletteColor = keyof typeof palette;
-
 export type FontWeightToken = '400' | '500' | '600' | '700';
 
 export interface TypographyToken {
@@ -60,8 +57,6 @@ export const typography = {
   label: { fontSize: 13, lineHeight: 18, fontWeight: '500' },
   caption: { fontSize: 12, lineHeight: 16, fontWeight: '400' },
 } as const satisfies Record<string, TypographyToken>;
-
-export type TypographyVariant = keyof typeof typography;
 
 /**
  * Tabular numeral font variant for currency amounts and aligned columns.
@@ -84,8 +79,6 @@ export const spacing = {
   xxxl: 32,
 } as const;
 
-export type SpacingKey = keyof typeof spacing;
-
 /**
  * Corner radii from docs/DESIGN.md §2.
  * No pill cards or pill buttons.
@@ -98,8 +91,6 @@ export const radii = {
   badge: 6,
   tag: 6,
 } as const;
-
-export type RadiusKey = keyof typeof radii;
 
 /**
  * Border widths from docs/DESIGN.md §3.
@@ -115,18 +106,6 @@ export const touchTarget = {
   ios: 44,
   android: 48,
 } as const;
-
-export const zealTheme = {
-  palette,
-  typography,
-  tabularNums,
-  spacing,
-  radii,
-  borderWidth,
-  touchTarget,
-} as const;
-
-export type ZealTheme = typeof zealTheme;
 
 // ---------------------------------------------------------------------------
 // Legacy Expo starter exports (keep until starter components are removed)
@@ -150,7 +129,7 @@ export const Colors = {
   },
 } as const;
 
-/** @deprecated Use `PaletteColor` for ZEAL screens and components. */
+/** Color keys used by the remaining Expo starter components. */
 export type ThemeColor = keyof typeof Colors.light & keyof typeof Colors.dark;
 
 export const Fonts = Platform.select({
@@ -189,5 +168,4 @@ export const Spacing = {
   six: 64,
 } as const;
 
-export const BottomTabInset = Platform.select({ ios: 50, android: 80 }) ?? 0;
 export const MaxContentWidth = 800;

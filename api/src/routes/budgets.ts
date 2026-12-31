@@ -83,8 +83,6 @@ async function getOrCreatePrivateBudgetId(
 }
 
 budgetsRouter.get('/:month', async (c) => {
-
-  console.log("something")
   const parsedMonth = monthParamSchema.safeParse(c.req.param('month'));
   if (!parsedMonth.success) {
     return fail(c, 400, 'INVALID_MONTH', 'Month must be in YYYY-MM format.');
@@ -299,7 +297,6 @@ budgetsRouter.put('/:month/split', async (c) => {
     return fail(c, 400, 'INVALID_SPLIT', parsedBody.error.issues[0]?.message ?? 'Invalid split.');
   }
 
-  const userId = c.get('authUser').id;
   const supabase = getUserSupabase(c.get('authUser').accessToken);
   let budgetId: string;
   try {
@@ -512,7 +509,6 @@ budgetsRouter.post('/:month/subpots', async (c) => {
     return fail(c, 400, 'INVALID_SUB_POT', 'Provide a bucket, name, and planned amount in pence.');
   }
 
-  const userId = c.get('authUser').id;
   const supabase = getUserSupabase(c.get('authUser').accessToken);
   let budgetId: string;
   try {
