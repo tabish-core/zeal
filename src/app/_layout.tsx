@@ -21,6 +21,7 @@ import {
 } from '@/store/authSlice';
 import { resetBudget } from '@/store/budgetSlice';
 import { useAppSelector } from '@/store/hooks';
+import { resolveAuthRedirect } from '@/utils/resolveAuthRedirect';
 
 SplashScreen.preventAutoHideAsync();
 
@@ -100,26 +101,14 @@ function RouteGuard() {
   const segments = useSegments();
 
   useEffect(() => {
-    if (status === 'loading') return;
-
-    if (status === 'unauthenticated') {
-      const inAuth = segments[0] === '(auth)';
-      const inWelcome = segments[0] === 'welcome';
-      if (!inAuth && !inWelcome) router.replace('/sign-in');
-      return;
-    }
-
-    if (isPasswordRecovery) return;
-    const inOnboarding = segments[0] === 'onboarding';
-    const inAuth = segments[0] === '(auth)';
-    const currentAuthScreen = segments[1];
-    if (!onboardingComplete) {
-      if (!inOnboarding) router.replace('/onboarding');
-      return;
-    }
-    if (inOnboarding || (inAuth && currentAuthScreen !== 'reset-password')) {
-      router.replace('/');
-    }
+    const redirect = resolveAuthRedirect(
+      status,
+      onboardingComplete,
+      isPasswordRecovery,
+      segments[0],
+      segments[1],
+    );
+    if (redirect !== null) router.replace(redirect);
   }, [isPasswordRecovery, onboardingComplete, segments, status]);
 
   if (status === 'loading') {
