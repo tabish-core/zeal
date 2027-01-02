@@ -51,17 +51,17 @@ function AuthBootstrap() {
 function RouteGuard() {
   const { status, onboardingComplete, isPasswordRecovery, session } = useAppSelector((state) => state.auth);
   const segments = useSegments();
+  const redirect = resolveAuthRedirect(
+    status,
+    onboardingComplete,
+    isPasswordRecovery,
+    segments[0],
+    segments[1],
+  );
 
   useEffect(() => {
-    const redirect = resolveAuthRedirect(
-      status,
-      onboardingComplete,
-      isPasswordRecovery,
-      segments[0],
-      segments[1],
-    );
     if (redirect !== null) router.replace(redirect);
-  }, [isPasswordRecovery, onboardingComplete, segments, status]);
+  }, [redirect]);
 
   if (status === 'loading') {
     return <View style={styles.loadingScreen} />;
@@ -74,12 +74,17 @@ function RouteGuard() {
   }
 
   if (status === 'unauthenticated') {
-    const inAuth = segments[0] === '(auth)';
-    const inWelcome = segments[0] === 'welcome';
-    if (inAuth || inWelcome) {
-      return <Stack screenOptions={{ headerShown: false }} />;
+    if (redirect === null) {
+      return (
+        <Stack screenOptions={{ headerShown: false }}>
+          <Stack.Screen
+            name="calculator"
+            options={{ headerShown: true, title: 'Budget Split Calculator' }}
+          />
+        </Stack>
+      );
     }
-    return <Redirect href="/sign-in" />;
+    return <Redirect href={redirect} />;
   }
 
   return <AppTabs key={session?.generation} />;

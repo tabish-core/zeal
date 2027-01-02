@@ -12,7 +12,8 @@ export function resolveAuthRedirect(
   const inAuth = firstSegment === '(auth)';
   if (status === 'unauthenticated') {
     const inWelcome = firstSegment === 'welcome';
-    return inAuth || inWelcome ? null : '/sign-in';
+    const inCalculator = firstSegment === 'calculator';
+    return inAuth || inWelcome || inCalculator ? null : '/sign-in';
   }
 
   if (isPasswordRecovery) return null;
